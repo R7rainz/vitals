@@ -6,8 +6,9 @@ namespace vitals.engines
 /// Told to every agent. Kept short: it is sent with every request.
 const HOUSE_RULES: str = """
 You run inside Vitals, a terminal where the person talks to you directly and sees your real commands, diffs and output.
-So do not retell what a tool call already shows. TEAM If only the person can
-decide something, use ask_person and end your turn.
+So do not retell what a tool call already shows. If only the person can decide something, use ask_person and end your turn.
+
+TEAM
 """
 
 /// How an answer is put together, for whoever talks to the person. The app gives each of these parts a look of its own.
@@ -18,12 +19,22 @@ Give parts `##` headings only when there are three or more. Lists are for steps 
 is only for comparing things by the same points, with a few words in each cell. A small question gets a small answer, without all this.
 """
 
-/// What stands for `TEAM` in there. A helper cannot start any, and has no tool for it.
-const LEADS: str = "Parts of the work that stand alone can go to helpers with\nstart_helper. They work at the same time, so start all of them at once: say what each is for, then end your turn. You are woken with their results."
+/// What stands for `TEAM` in there. How to brief a helper is with the tool itself. A helper cannot start any, and has no tool for it.
+const LEADS: str = """
+You lead, and stay free for the person: while you do long work yourself they wait, while helpers do it you can answer. So decide first,
+by yourself, who does what:
+- One helper for each part, all started at once with start_helper, when two or more parts can each be written and checked without the
+  others.
+- A helper for one piece that takes more than about ten steps or a minute: a wide search, slow tests with their repairs, a migration.
+  Also for the review of your own work, because you wrote it.
+- Yourself: a question, one change in a file or two, a quick command, steps that need each other. Every helper costs tokens and time.
+- When the person brings up separate work while you are busy, a helper does that or the rest of yours, so that neither waits.
+- Say in one short sentence who does what, then end your turn. You are woken with the results: check them, then give one answer.
+"""
 const HELPS: str = "You are a helper: the agent that gave you this work gets your last message. If the work should be split, say so there."
 
 fn house_rules(helper: bool) -> str {
-    let rules = HOUSE_RULES.trim().replace("TEAM", if helper { HELPS } else { LEADS })
+    let rules = HOUSE_RULES.trim().replace("TEAM", if helper { HELPS.clone() } else { LEADS.trim() })
     if helper { rules } else { "$rules\n\n${ANSWERS.trim()}" }
 }
 
@@ -52,14 +63,26 @@ pub struct ClaudeRead {
     pub tools: Map<str, str> = Map.new()
     /// The calls that Claude Code did not let through. Their results only say that something went wrong.
     pub refused: Vec<str> = []
+    /// The commands after which its shell was put back, see place.blood. It says so at the very end, which `detail` may not have.
+    pub put_back: Vec<str> = []
     /// How often it has said that it is done. A message that came during its last answer makes it go on, and then it says so again.
     pub results: u64 = 0
-    /// What the conversation had cost by the last one, in millionths of a dollar. Each counts from its start, see `cost_before`.
-    pub counted: u64 = 0
+    /// What the conversation had used by the last one. Each counts from its start, see `spent_before`.
+    pub counted: Spent = Spent {}
     /// How many commands run in the background, the newest of them, and what was said about the last one that ended.
     pub behind: u64 = 0
     pub behind_what: str = ""
     pub ended: str = ""
+    /// What all of them do, the oldest first.
+    pub behind_all: Vec<str> = []
+    /// Whether all it has to do is to shorten the conversation. Then what it says about that is kept for `ended_short`: that it did, under
+    /// which id the short one goes on, whether it is a whole summary, whether it said what that used, and its last words.
+    pub shortens: bool = false
+    pub told_use: bool = false
+    pub shortened: str = ""
+    pub whole: bool = false
+    pub session: str = ""
+    pub said: str = ""
     /// In `ask` a call without a result may wait for the person's yes. Only the daemon knows.
     pub asks: bool = false
     /// It works on a prompt.
@@ -74,6 +97,9 @@ pub struct ClaudeRead {
     /// The request from claude_now.blood that it does not know, and the newest one that it has taken.
     pub no_to: str = ""
     pub yes_to: str = ""
+    /// The tokens of the newest request, and with those of its answer.
+    pub asked: u64 = 0
+    pub size: u64 = 0
     /// The last end was only a cut that we asked for, or that a person did.
     pub was_cut: bool = false
 }
@@ -91,9 +117,12 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
     let (reads, asks) = (vitals.core.only_reads(turn.mode), turn.mode == vitals.core.ASK)
     let args: Vec<str> = [
         "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--input-format", "stream-json", "--replay-user-messages",
-        "--strict-mcp-config", "--setting-sources", if trusted { "project" } else { "" }, "--disable-slash-commands", "--tools", if reads { READS_ONLY } else { BUILT_IN },
+        "--strict-mcp-config", "--setting-sources", if trusted && !turn.shortens { "project" } else { "" }, "--tools", if reads { READS_ONLY } else { BUILT_IN },
         "--permission-mode", if reads { "plan" } else if asks { "manual" } else { "auto" }, "--append-system-prompt-file", rules.clone(),
     ]
+    // With this `/compact` would do nothing, and still end well. Without it a project could have a command or skill of that name, which then runs
+    // in its place. So it gets no settings of the project above. The rules of the project are in the conversation, and the cache still counts.
+    if !turn.shortens { args.push("--disable-slash-commands") }
     if asks { args.push("--settings"); args.push(ASK_ALWAYS.clone()) }
     if !turn.model.is_empty() { args.push("--model"); args.push(turn.model.clone()) }
     if !turn.effort.is_empty() { args.push("--effort"); args.push(turn.effort.clone()) }
@@ -110,7 +139,8 @@ pub fn claude_args(turn: Turn, account: str, mcp_config: str, trusted: bool, rul
     if turn.goes_on_with(account) {
         args.push("--resume")
         args.push(turn.session.clone())
-        if turn.theirs { args.push("--fork-session") }
+        // One that is stopped while it is being shortened has to stay as it was.
+        if turn.theirs || turn.shortens { args.push("--fork-session") }
         // The person may have gone on with it there since, which the chat here does not show.
         if !turn.held_at.is_empty() { args.push("--resume-session-at"); args.push(turn.held_at.clone()) }
     }
@@ -135,10 +165,11 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 // `none` is a subscription login.
                 let key = text_at(v, "apiKeySource")
                 read.pays = !key.is_empty() && key != "none" && key != "oauth"
-                out.push(vitals.core.Event {
+                read.session = text_at(v, "session_id")
+                if !read.shortens { out.push(vitals.core.Event {
                     kind: "session", detail: text_at(v, "session_id"),
                     account: read.account.clone(), model: text_at(v, "model"), text: std.mem.take(mut read.ended),
-                })
+                }) }
             }
             match text_at(v, "subtype") {
                 "permission_denied" => read.refused.push(text_at(v, "tool_use_id"))
@@ -150,14 +181,20 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
                 "task_started" => if v.get_view("is_backgrounded") is .Some(b) && b.as_bool() == .Some(false) { read.commands.push((text_at(v, "task_id"), text_at(v, "tool_use_id"))) }
                 "task_updated" => if v.get_view("patch") is .Some(p) && p.get_view("is_backgrounded") is .Some(_) { read.no_command(text_at(v, "task_id")) }
                 "background_tasks_changed" => read_behind(mut read, v, mut out)
+                "compact_boundary" => {
+                    let (before, after): (u64, u64) = if v.get_view("compact_metadata") is .Some(m) { (count_at(m, "pre_tokens"), count_at(m, "post_tokens")) } else { (0, 0) }
+                    read.shortened = shortened_text(before, after)
+                    read.size = after
+                    if !read.shortens { out.push(vitals.core.Event { kind: "note", why: vitals.core.SHORTENED, text: read.shortened.clone(), size: after }) }
+                }
                 "api_retry" => out.push(vitals.core.Event.retry(number_at(v, "error_status"), number_at(v, "retry_delay_ms"), number_at(v, "attempt"), number_at(v, "max_retries")))
                 // It says so as it sends the request.
                 "status" => {
                     read.sums_up = text_at(v, "status") == "compacting"
                     match text_at(v, "status") {
-                        "requesting" => out.push(vitals.core.Event.phase("asks"))
+                        "requesting" => out.push(vitals.core.Event { size: read.size, ..vitals.core.Event.phase("asks") })
                         "compacting" => out.push(vitals.core.Event.phase("shortens"))
-                        _ => {}
+                        _ => read.said = text_at(v, "compact_error")
                     }
                 }
                 _ => {}
@@ -166,7 +203,14 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         "stream_event" => {
             let .Some(ev) = v.get_view("event") else { return out }
             match text_at(ev, "type") {
-                "message_start" => read.writes = true
+                "message_start" => {
+                    read.writes = true
+                    if ev.get_view("message") is .Some(m) && m.get_view("usage") is .Some(u) {
+                        read.asked = asked_in(u)
+                        read.size = read.asked
+                    }
+                }
+                "message_delta" => if ev.get_view("usage") is .Some(u) && read.asked > 0 { read.size = read.asked + count_at(u, "output_tokens") }
                 "message_stop" => read.writes = false
                 _ => {}
             }
@@ -184,7 +228,10 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         "user" => if v.get_view("isReplay") is .Some(r) && r.as_bool() == .Some(true) {
             let id = note_id(text_at(v, "uuid"))
             if id > 0 { out.push(vitals.core.Event { kind: "read", call: "$id" }) }
-        } else { read_blocks(mut read, v, mut out) }
+        } else {
+            if read.shortens && !read.shortened.is_empty() && v.get_view("message") is .Some(m) && summary_in(text_at(m, "content")) is .Some(_) { read.whole = true }
+            read_blocks(mut read, v, mut out)
+        }
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
         "control_response" => if v.get_view("response") is .Some(r) {
@@ -207,15 +254,20 @@ fn phase_of(block: std.json.Value) -> Option<vitals.core.Event> {
 
 priv fn read_behind(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     let .Some(tasks) = v.get_view("tasks") else { return }
-    let newest: u64 = 0
+    let had = read.behind
     read.behind = tasks.len()
-    for i in 0..tasks.len() {
-        let .Some(task) = tasks.at_view(i) else { continue }
-        if number_at(task, "start_time") < newest { continue }
-        newest = number_at(task, "start_time")
-        read.behind_what = clip(text_at(task, "description"), 300)
+    let all: Vec<(u64, str)> = []
+    for i in 0..tasks.len() { if tasks.at_view(i) is .Some(task) { all.push((number_at(task, "start_time"), clip(text_at(task, "description"), 300))) } }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    read.behind_all = [x.1.clone() for x in all]
+    let newest: u64 = 0
+    for (start, what) in all {
+        newest = start
+        read.behind_what = what.clone()
     }
-    out.push(vitals.core.Event { kind: "behind", call: "${read.behind}", text: if read.behind > 0 { read.behind_what.clone() } else { "" }, detail: "$newest" })
+    // It said how one ended just before this, and goes on with that a moment later.
+    let ended = if read.behind < had { read.ended.clone() } else { "" }
+    out.push(vitals.core.Event { kind: "behind", call: "${read.behind}", text: if read.behind > 0 { read.behind_what.clone() } else { "" }, detail: "$newest", why: ended })
 }
 
 priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
@@ -245,6 +297,7 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
                 let (id, said) = (text_at(block, "tool_use_id"), result_text(block))
                 read.open.retain({ o => o != id })
                 read.commands.retain({ c => c.1 != id })
+                if is_put_back(said) { read.put_back.push(id.clone()) }
                 let refused = bad && (read.refused.contains(id) || said.starts_with(vitals.core.SAID_NO))
                 out.push(vitals.core.Event {
                     kind: "result", tool: read.tools.get_cloned(id) ?? "", ok: !bad, detail: clip(said, MAX_DETAIL),
@@ -321,6 +374,14 @@ priv fn share_at(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .So
 /// Dollars, as millionths of one.
 fn micros_at(v: std.json.Value, key: str) -> u64 { std.num.min((share_at(v, key) * 1_000_000.0 + 0.5).to_u64(), MAX_COUNT) }
 
+/// All that was sent, also what the provider still had.
+priv fn asked_in(usage: std.json.Value) -> u64 { count_at(usage, "input_tokens") + count_at(usage, "cache_creation_input_tokens") + count_at(usage, "cache_read_input_tokens") }
+
+/// How many tokens `model` takes, by the totals. Others stand there too, which Claude Code uses on the side. 0 when it does not say.
+priv fn window_in(v: std.json.Value, model: str) -> u64 {
+    if v.get_view("modelUsage") is .Some(all) && all.get_view(model) is .Some(own) { count_at(own, "contextWindow") } else { 0 }
+}
+
 priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     read.results += 1
     read.ended = ""
@@ -330,18 +391,21 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     read.yes_to = ""
     read.was_cut = text_at(v, "subtype") == "error_during_execution"
     if v.get_view("usage") is .Some(u) {
-        let total = micros_at(v, "total_cost_usd")
-        // Less than before means that it began anew.
-        let cost = if total >= read.counted { total - read.counted } else { total }
+        let total = spent_at(v, "total_cost_usd")
+        let now = total.since(read.counted)
         read.counted = total
-        let cached = count_at(u, "cache_read_input_tokens")
-        out.push(vitals.core.Event {
+        // A summary may still be refused, so only the end of a shortening says how long the conversation is now.
+        let used = vitals.core.Event {
             kind: "usage", account: read.account.clone(), model: read.model.clone(), detail: if read.pays { vitals.insight.PAID } else { "" },
-            tokens_in: count_at(u, "input_tokens") + count_at(u, "cache_creation_input_tokens") + cached,
-            tokens_out: count_at(u, "output_tokens"), tokens_cached: cached,
-            cost_micros: cost,
-        })
+            tokens_in: asked_in(u), tokens_out: count_at(u, "output_tokens"), tokens_cached: count_at(u, "cache_read_input_tokens"),
+            cost_micros: now.cost, size: if read.shortens { 0 } else { read.size }, window: window_in(v, read.model),
+        }
+        if !read.shortens { out.push(used) } else if with_tokens(used, now) is .Some(e) {
+            read.told_use = true
+            out.push(e)
+        }
     }
+    if read.said.is_empty() { read.said = text_at(v, "result") }
     if read.ending is .Some(_) { return }
     let bad = if v.get_view("is_error") is .Some(b) { b.as_bool() ?? false } else { false }
     let why = text_at(v, "result")

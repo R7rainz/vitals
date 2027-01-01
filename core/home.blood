@@ -14,6 +14,12 @@ pub fn user_dir() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "/no
 /// The file this program runs from, to start it again. Linux marks it as deleted once an update has put a new one in its place.
 pub fn own_program() -> str needs { std.sys.Process } fails { std.sys.IoError } { without_mark(std.sys.Process.self_path()?) }
 
+/// What tells the file at `path` from one that takes its place, or nothing when there is none.
+pub fn mark_of(path: str) -> str needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(std.sys.Fs.resolve(path) ?? return "") ?? return ""
+    if s.kind is .File { "${s.inode} ${s.len} ${s.modified.ns}" } else { "" }
+}
+
 fn without_mark(path: str) -> str { (std.text.strip_suffix(path, " (deleted)") ?? path).clone() }
 
 pub fn now_ms() -> u64 needs { std.sys.Clock } {
@@ -56,6 +62,15 @@ pub fn random_hex(n: u64) -> str needs { std.sys.Random } fails { std.os.Errno }
 /// Shows that the daemon on `port` knows the key, without saying it. The port is part of it, so another program cannot
 /// pass the question on to the real one.
 pub fn proof_of(key: str, nonce: str, port: u64) -> str { sealed(key, "vitals $port $nonce") }
+
+/// For tests, which may show nothing on the screen of whoever runs them: `line` is what would have been shown or run.
+pub fn note_silenced(home: str, line: str) needs { std.sys.Fs } {
+    let _ = try {
+        let fd = std.sys.Fs.open("$home/silenced", std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, "$line\n")?
+    }
+}
 
 /// Stands for a login in a file: the same login gives the same words, and nobody without the key can try addresses until one fits.
 pub fn login_seal(key: str, login: str) -> str { sealed(key, "vitals login $login") }

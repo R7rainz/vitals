@@ -199,10 +199,10 @@ test "a conversation looks like one" {
         call_of(7, "Bash", "", "{\"command\":\"npm test\"}"), vitals.core.Event { detail: "1\n2\n3\n4\n5\n6\n7", ..result_of(9, "Bash", true) }
         ev(10, "say", "Done."), vitals.core.Event { tokens_in: 200_000, tokens_out: 36_000, ..ev(11, "usage", "") }, ev(29, "done", "Finished"),
     ])
-    assert looks(s) == "\n\nFix the readme\n\n\nDone.\n\n"
+    assert looks(s) == "\nFix the readme\n\nDone.\n\n"
     assert s.items[pulse_in(s)].why == "236k tokens"
     s.show_work(true)
-    assert looks(s) == "\n\nFix the readme\n\n\nI'll look at it first.\n\nread      README.md\nchanged   README.md${std.text.repeat(" ", 36)}+1 -1\n           a\n          -b\n          +c\nran       npm test${std.text.repeat(" ", 40)}2s\n          1\n          2\n          3\n          4\n          ▸ 3 more lines\n\nDone.\n\n"
+    assert looks(s) == "\nFix the readme\n\nI'll look at it first.\n\nread      README.md\nchanged   README.md${std.text.repeat(" ", 36)}+1 -1\n           a\n          -b\n          +c\nran       npm test${std.text.repeat(" ", 40)}2s\n          1\n          2\n          3\n          4\n          ▸ 3 more lines\n\nDone.\n\n"
 }
 
 test "with an answer the agent has read what others sent meanwhile, and only that" {
@@ -384,4 +384,19 @@ test "an answer ends its turn although a command still runs, and what follows by
     assert s.pulse is .Some(p) && s.items[p].state is .Running && !s.items[p].hidden && s.asked == 5000
     let _ = s.fill([ev(6, "say", "Green"), ev(7, "done", "Finished")])
     assert shown(s).contains("Note: It ended | Say: Green") && !s.items.any({ i => i.kind is .Pulse && i.state is .Running })
+}
+
+test "a turn that only shortens the conversation shows that it goes on, then how it ended and what it used" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "hi"), vitals.core.Event { tokens_in: 900, ..ev(2, "usage", "") }, ev(3, "done", "Finished"), ev(60, "status", vitals.engines.SHORTENING)])
+    assert s.pulse is .Some(p) && s.items[p].state is .Running && !s.items[p].hidden && !shown(s).contains(vitals.engines.SHORTENING)
+    let _ = s.fill([vitals.core.Event { tokens_in: 5000, ..ev(61, "usage", "") }, vitals.core.Event { why: vitals.core.SHORTENED, ..ev(72, "done", "The agent works from a summary now") }])
+    let last = s.items[s.items.len() - 1].clone()
+    assert s.pulse is .None && last.text == "The agent works from a summary now"
+    assert last.why == "12s   5.0k tokens"
+    // What comes after a turn does not say again what that turn used.
+    let later = Story.new("a1", 0)
+    let _ = later.fill([ev(1, "user", "hi"), vitals.core.Event { tokens_in: 900, ..ev(2, "usage", "") }, ev(3, "done", "Finished"), ev(90, "status", "Putting the files back"), ev(91, "done", "Undone")])
+    let next = later.items[later.items.len() - 1].clone()
+    assert next.text == "Undone" && next.why == ""
 }

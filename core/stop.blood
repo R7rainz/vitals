@@ -29,6 +29,36 @@ pub fn stop_tree(root: u64, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Proces
 /// The same for everything below `root`, but not `root` itself.
 pub fn stop_below(root: u64) needs { std.sys.Process, std.sys.Clock } { let _ = stop_family(root, false, []) }
 
+/// Ends `root`, an engine, and its tool servers at once, and lets the commands that it has started run on. Returns those, the oldest first. Each
+/// leads a group of its own, and the servers do not. Empty also when the processes cannot be listed.
+pub fn cut_from_commands(root: u64) -> Vec<Seen> needs { std.sys.Process } {
+    // It stands still first, so that it starts nothing between the look and its end.
+    let _ = try std.sys.Process.kill(root, std.os.SIGSTOP)
+    let (commands, others) = parts_of(process_table(), root)
+    let _ = try std.sys.Process.kill(root, SIGKILL)
+    for pid in others { let _ = try std.sys.Process.kill(pid, SIGKILL) }
+    commands
+}
+
+/// The commands that `root` has started, and everything else below it.
+fn parts_of(rows: Vec<Row>, root: u64) -> (Vec<Seen>, Vec<u64>) {
+    let heads = [Seen { pid: r.pid, start: r.start.clone() } for r in rows if r.parent == root && r.group == r.pid]
+    heads.sort_by { a, b => a.pid.cmp(b.pid) }
+    let (others, next): (Vec<u64>, Vec<u64>) = ([], [root])
+    while (try next.pop()).ok() is .Some(parent) {
+        for r in rows {
+            if r.parent != parent || r.pid == root || others.contains(r.pid) || heads.any({ h => h.pid == r.pid }) { continue }
+            others.push(r.pid)
+            next.push(r.pid)
+        }
+    }
+    (heads, others)
+}
+
+/// Whether it still runs. Only for one that has lost its parent: a finished child that nobody has collected counts as well.
+/// shortcut: another process that gets its number in the same moment counts too. Compare the start when that ever happens.
+pub fn still_runs(s: Seen) -> bool needs { std.sys.Process } { !((try std.sys.Process.kill(s.pid, 0)) is .Err(e) && e.code == std.os.ESRCH) }
+
 /// `root` and everything it has started so far. `seen` is the answer of the last look.
 pub fn look(root: u64, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Process } {
     let rows = process_table()

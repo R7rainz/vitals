@@ -1,0 +1,153 @@
+namespace vitals.engines
+
+// Shortened lines from a real run of Claude Code 2.1.358 with a made-up model.
+const SHORT_LINES: Vec<str> = [
+    r#"{"type":"system","subtype":"status","status":"compacting","session_id":"new-1"}"#
+    r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The summary"}}}"#
+    r#"{"type":"system","subtype":"status","status":null,"compact_result":"success","session_id":"new-1"}"#
+    r#"{"type":"system","subtype":"init","session_id":"new-1","model":"claude-haiku-5-5"}"#
+    r#"{"type":"system","subtype":"compact_boundary","session_id":"new-1","compact_metadata":{"trigger":"manual","pre_tokens":155000,"post_tokens":4570}}"#
+    r#"{"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation.\nSummary:\n[begin of summary]\nThey want blue buttons on every page.\n[end of summary]\n\nIf you need more"},"session_id":"new-1"}"#
+    r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true}"#
+]
+const SHORT_END: str = r#"{"type":"result","is_error":false,"total_cost_usd":0.02,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{"claude-haiku-5-5":{"inputTokens":20,"outputTokens":800,"cacheReadInputTokens":150000,"cacheCreationInputTokens":4980}}}"#
+
+/// What such a run sends to the daemon, and how it ends. The folder has the conversation `old-1` and the copy `new-1`.
+priv fn shortens(lines: Vec<str>, session: str = "old-1") -> (Vec<vitals.core.Event>, Ending, Vec<str>) needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    let tmp = std.test.TempDir.with_prefix("vitals")?
+    defer std.test.TempDir.close_quiet(move tmp)
+    std.sys.Fs.make_dir_all("${tmp.path()}/projects/-app")?
+    for name in ["old-1", "new-1"] { std.sys.Fs.write("${tmp.path()}/projects/-app/$name.jsonl", std.bytes.of_str("one\n"))? }
+    let read = ClaudeRead { account: "main", shortens: true }
+    let (sent, ending) = provide { std.sys.Stdio.Capture } {
+        let ending = provide { Shortens } {
+            for line in lines { for e in translate(mut read, line) { emit(e) } }
+            let came = std.mem.take(mut read.ending) ?? Ending.Failed("It ended early")
+            ended_short(read, came, session, tmp.path())
+        }
+        (std.sys.Stdio.Capture.stdout_text()?, ending)
+    }
+    let left = [f.name.clone() for f in std.sys.Fs.list("${tmp.path()}/projects/-app")?]
+    left.sort()
+    let events: Vec<vitals.core.Event> = []
+    for line in sent.lines() { if (try vitals.core.Event.from_line(line)) is .Ok(e) { events.push(e.clone()) } }
+    (events, ending, left)
+}
+
+test "a conversation counts as shortened only when all went well, and nothing of the summary is an answer" {
+    provide { std.sys.Host } {
+        let all = SHORT_LINES.clone()
+        all.push(SHORT_END.clone())
+        let (events, ending, left) = shortens(all)?
+        assert [e.kind.clone() for e in events if e.kind != "phase"] == ["usage"]
+        assert events.all({ e => e.kind != "phase" || e.why == "shortens" })
+        let used = events[events.len() - 1].clone()
+        assert (used.tokens_in, used.tokens_out, used.tokens_cached, used.cost_micros) == (155_000, 800, 150_000, 20_000)
+        assert left == ["new-1.jsonl", "old-1.jsonl"]
+        assert ending is .Shortened(e) && e.size == 4_570 && e.call == "new-1" && e.account == "main" && e.text.contains("about 4,570 tokens in place of 155,000") && !e.text.contains("not known")
+        // Without any number it says so, and claims no zero.
+        let (quiet, bare, _) = shortens([r#"{"type":"system","subtype":"init","session_id":"new-1"}"#, r#"{"type":"system","subtype":"compact_boundary"}"#, SHORT_LINES[5].clone(), r#"{"type":"result","is_error":false}"#])?
+        assert quiet.is_empty() && bare is .Shortened(e) && e.text.ends_with(NOT_KNOWN) && !e.text.contains("0")
+    }
+}
+
+test "a summary is booked with what it used, and not with what the conversation had used before" {
+    // Two turns of 1000 and 100 came before, and the totals go on from there.
+    let read = ClaudeRead { account: "main", shortens: true, counted: Spent { cost: 300, tokens_in: 2000, tokens_out: 200 } }
+    let end = r#"{"type":"result","is_error":false,"total_cost_usd":0.00045,"usage":{"input_tokens":0,"output_tokens":0},"modelUsage":{"m":{"inputTokens":3000,"outputTokens":300}}}"#
+    let used = translate(mut read, end)[0].clone()
+    assert (used.tokens_in, used.tokens_out, used.tokens_cached, used.cost_micros) == (1000, 100, 0, 150)
+    // It began to count anew.
+    assert Spent { cost: 5, tokens_in: 10 }.since(Spent { cost: 300, tokens_in: 2000 }) == Spent { cost: 5, tokens_in: 10 }
+}
+
+priv fn reply_of(text: str, end: str) -> Reply { Reply { openai: true, end: end.clone(), blocks: [Block { kind: "text", text: text.clone() }] } }
+
+// What a model said in place of a summary, each time taken for one before.
+const NO_SUMMARIES: Vec<str> = [
+    "", " \n", "Done.", "I will look at the files first.", "API Error: 529 Overloaded", "I can't help with that.", "[begin of summary]\nThey want blue", "[end of summary]\n[begin of summary]", "[begin of summary]\n\n[end of summary]"
+    "I am asked to begin with [begin of summary] and to end with [end of summary], but I cannot.", "Blue buttons.\n[end of summary]"
+    // It shows how one would look.
+    "I can't write it. It should look like this:\n[begin of summary]\n...\n[end of summary]", "[begin of summary]\n(your summary)\n[end of summary]"
+    // Both marks stand only in what it writes to itself.
+    "<analysis>\n[begin of summary]\nThey want blue buttons on every page.\n[end of summary]\n</analysis>\n<summary>Done.</summary>", "<thinking>\n[begin of summary]\nThey want blue buttons on every page.\n[end of summary]"
+]
+
+test "only a whole summary takes the place of a conversation, however long or short it is" {
+    let whole = "[begin of summary]\nThey want blue buttons on every page.\n[end of summary]"
+    for text in [whole.clone(), "Here it is:\n**[begin of summary]**\nThey said hello, and I said hello too.\n**[end of summary]**\n"] { assert whole_summary(reply_of(text, "done")) is .Some(s) && s.contains("They ") }
+    assert whole_summary(reply_of(whole, "done")) == .Some("They want blue buttons on every page.")
+    // Thoughts before it take nothing away from it, whatever stands in them or in it.
+    let deep = "[begin of summary]\nThey want <analysis> and </analysis> in blue on every page.\n[end of summary]"
+    for thought in ["I look.", "First [begin of summary],\nthen [end of summary]."] { assert whole_summary(reply_of("<analysis>\n$thought\n</analysis>\n$deep", "done")) == .Some("They want <analysis> and </analysis> in blue on every page.") }
+    assert whole_summary(reply_of("[begin of summary]\n用户想要每一页都有蓝色按钮\n[end of summary]", "done")) is .Some(_)
+    for end in ["tools", "length", "refused", ""] { assert whole_summary(reply_of(whole, end)) is .None }
+    for text in NO_SUMMARIES { assert whole_summary(reply_of(text, "done")) is .None }
+    assert whole_summary(reply_of("I'm sorry, but I can't write a summary of this conversation. ".repeat(8), "done")) is .None
+    let calls = reply_of(whole, "done")
+    calls.blocks.push(Block { kind: "tool", name: "run_command" })
+    assert whole_summary(calls) is .None
+}
+
+test "Claude Code takes anything for a summary, and we do not" {
+    provide { std.sys.Host } {
+        for text in NO_SUMMARIES {
+            let lines = SHORT_LINES.clone()
+            lines[5] = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${std.json.encode("This session is being continued.\nSummary:\n$text\n\nIf you need more")}}}"
+            lines.push(SHORT_END.clone())
+            let (events, ending, left) = shortens(lines)?
+            // It was paid for all the same.
+            assert [e.kind.clone() for e in events if e.kind != "phase"] == ["usage"] && left == ["old-1.jsonl"]
+            assert ending is .Failed(why) && why == "Claude Code gave no whole summary"
+            // The whole conversation stays, and so does its length.
+            let a = vitals.core.Agent { id: "a", name: "A", dir: "/", ran_on: "claude-haiku-5-5", size: 155_000 }
+            for e in events { a.apply(e) }
+            assert a.size == 155_000
+        }
+    }
+}
+
+test "with a key each summary is a conversation of its own, and no other name is taken for one" {
+    assert number_of("api-a-openai", "api-a-openai") == .Some(1) && number_of("api-a-openai-12", "api-a-openai") == .Some(12)
+    assert name_of("api-a-openai", 1) == "api-a-openai" && name_of("api-a-openai", 12) == "api-a-openai-12"
+    for other in ["", "api-b-openai", "api-a-openai-", "api-a-openai-x", "api-a-openai-2/../../x", "api-a-openai2"] { assert number_of(other, "api-a-openai") is .None }
+}
+
+test "when anything goes wrong the old conversation stays, and only the half copy goes" {
+    provide { std.sys.Host } {
+        // It says that all is well and did nothing.
+        let (events, ending, left) = shortens([SHORT_LINES[3].clone(), r#"{"type":"result","is_error":false,"result":"Error: No messages to compact"}"#])?
+        assert events.is_empty() && ending is .Failed(why) && why == "No messages to compact" && left == ["old-1.jsonl"]
+        // It says why before its last line.
+        let failed = r#"{"type":"system","subtype":"status","status":null,"compact_result":"failed","compact_error":"Compaction failed"}"#
+        let (_, told, _) = shortens([failed, SHORT_LINES[3].clone(), r#"{"type":"result","is_error":false,"result":""}"#])?
+        assert told is .Failed(why) && why == "Compaction failed"
+        // It ended after the summary, before it was done with it.
+        let (half, cut, still) = shortens(SHORT_LINES)?
+        assert !half.any({ e => e.kind == "session" }) && cut is .Failed(_) && still == ["old-1.jsonl"]
+        // One that worked in the conversation itself never has it taken away.
+        let (_, own, kept) = shortens([SHORT_LINES[3].replace("new-1", "old-1"), r#"{"type":"result","is_error":true,"result":"Not logged in"}"#])?
+        assert own is .AccountDown { .. } && kept == ["new-1.jsonl", "old-1.jsonl"]
+    }
+}
+
+test "Claude Code gets its own command, on a copy, and an ordinary turn never does" {
+    let turn = Turn { agent: "a", dir: "/", prompt: "keep\nthe numbers ", home: "/", session: "old-1", session_account: "main", shortens: true }
+    // Also in a project that the person trusts: it could bring a `/compact` of its own.
+    let args = claude_args(turn, "main", "", true, "/r")
+    assert !args.contains("project") && args.contains("--fork-session") && args.contains("--resume") && !args.contains("--disable-slash-commands")
+    let usual = claude_args(Turn { shortens: false, ..turn.clone() }, "main", "", true, "/r")
+    assert usual.contains("project") && !usual.contains("--fork-session") && usual.contains("--disable-slash-commands")
+    assert shorten_command(turn.prompt) == "/compact $MARKS keep the numbers" && shorten_command("") == "/compact $MARKS"
+    assert input_line("/compact", "", true).contains("\"content\":\"/compact\"") && input_line("/compact", "").contains("\"content\":\" /compact\"")
+}
+
+test "when Claude Code shortens a conversation by itself, the chat says so" {
+    let read = ClaudeRead { account: "main" }
+    let said = translate(mut read, SHORT_LINES[4])
+    assert said.len() == 1 && said[0].kind == "note" && said[0].why == vitals.core.SHORTENED && said[0].text.contains("4,570 tokens in place of 155,000")
+}
+
+test "the wish of the person goes along to a model behind a key" {
+    assert summary_wish("keep the numbers").ends_with("The person wants this from the summary: keep the numbers") && !summary_wish(" ").contains("The person wants this from")
+}

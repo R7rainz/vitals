@@ -26,11 +26,12 @@ test "only the words that differ are lit, whole, and not in lines that have litt
     assert lit_words("-say(\"schön\", 1)\n+say(\"schöne\", 1)") == ["schön", "schöne"] && lit_words("-say(\"ä\", 1)\n+say(\"ö\", 1)") == ["ä", "ö"]
 }
 
-test "new lines are in the colour of what is alive, old ones step back behind a red sign, and nothing has a ground" {
+test "new lines are green, old ones red, and the others quiet" {
     let out: Vec<Line> = []
     changed_lines("-return 1\n+return 2\n+if x\n+if y", 80, 2, 2, mut out)
-    assert out.len() == 4 && out[0].pieces[0].ink == Ink.Bad && out[1].pieces[0].ink == Ink.Live
-    assert out[0].pieces[1].ink == Ink.Soft && out[1].pieces[1].ink == Ink.Live && out[3].pieces.len() == 1
+    assert out.len() == 4 && out[0].pieces == [Piece { text: "-return ", ink: .Bad }, Piece { text: "1", ink: .Gone }]
+    assert out[1].pieces == [Piece { text: "+return ", ink: .Good }, Piece { text: "2", ink: .New }] && out[3].pieces.len() == 1
+    assert signed(" same", []) == [Piece { text: " same", ink: .Quiet }]
 }
 
 test "counting lines gives the same number as drawing them" {

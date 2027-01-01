@@ -1,17 +1,56 @@
 /// What the app keeps between starts, in the Vitals home. `drafts.json` has messages that were typed and not sent, so
-/// closing the app or a crash does not lose them. Only messages come here, never a key typed for an account. `view.json`
-/// has how the person left the app.
+/// closing the app or a crash does not lose them. A window that becomes a new version hands on beside it what only it knows.
+/// Only messages come here, never a key typed for an account. `view.json` has how the person left the app.
 namespace vitals.tui
 
 /// While somebody types, a write to the disk at each key would be felt.
 const SAVE_EVERY: u64 = 1000
 /// Between keys there is time. The screen is drawn once a second at least, so nothing typed is only in memory for longer.
 const SAVE_IDLE: u64 = 250
-/// What was sent goes from the disk soon: a window that opens in between would take the rest of it for something the person still writes.
-const SAVE_GONE: u64 = 100
+/// Who writes for longer than this is no window that saves but one that stands still.
+const STANDS_STILL: u64 = 10_000
 
 pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
+}
+
+/// Two windows can each have a text for the same chat, or each one for a new chat. The first lies under the id of the chat, the next one under
+/// "id~1" and so on, so none writes over another.
+priv fn chat_at(place: str) -> str { std.text.split(place, vitals.core.PLACE_MARK)[0].clone() }
+
+/// Those that stand in the box of no other window. The person would have such a text in two boxes, and could send it twice. When that window is
+/// gone, also by a crash, the next one finds it. Of several for one chat it takes one, and the others wait.
+// shortcut: while a window becomes a new version, about 0.6 s, nobody holds its box, so one that opens just then takes its text too. When somebody
+// meets that, leave out here what lies in a fresh `own_file`.
+fn free_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
+    let out: Map<str, str> = Map.new()
+    for (at, text) in load_drafts(home).entries() {
+        let id = chat_at(at)
+        if (at == id || !out.contains(id)) && !vitals.core.is_typed(home, lock_name(at)) { out.insert(id, text.clone()) }
+    }
+    out
+}
+
+/// Where the text of chat `id` lies that this window last put or found there, else a place that no other window has. It goes by the text, so a
+/// window never takes away what another one wrote.
+priv fn draft_place(all: Map<str, str>, id: str, kept: str) -> str {
+    for (at, text) in all.entries() { if text == kept && chat_at(at) == id { return at.clone() } }
+    let at = id.clone()
+    let n: u64 = 0
+    while all.contains(at) {
+        n += 1
+        at = "$id${vitals.core.PLACE_MARK}$n"
+    }
+    at
+}
+
+/// How `vitals.core.hold_typed` calls a place. A new chat has no id.
+priv fn lock_name(place: str) -> str { if chat_at(place).is_empty() { "${vitals.core.NEW_CHAT}$place" } else { place.clone() } }
+
+/// The chat whose box has text in this window, also while that is on its way.
+fn App.typed_in(a: App) -> Option<str> {
+    let id = a.box.of ?? return .None
+    if a.drafts.contains(id) { .Some(id.clone()) } else { .None }
 }
 
 pub fn App.set_draft(mut a: App, id: str, text: str) {
@@ -22,22 +61,62 @@ pub fn App.set_draft(mut a: App, id: str, text: str) {
 
 /// Whether it is time to write what changed. Runs with every drawing.
 fn App.saves_now(mut a: App) -> bool {
-    let gone = a.unsaved.items_view().any({ id => !a.drafts.contains(id) })
-    let wait = if gone && !a.save_failed { SAVE_GONE } else if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
+    let wait = if a.by_key { SAVE_EVERY } else { SAVE_IDLE }
     a.by_key = false
+    // What was sent goes from the disk at once, whatever the clock says: this window lets go of the box now, and the next one would take what
+    // lies there for unsent. Not while another window writes: that would hold up every key.
+    if !a.save_failed && a.save_waits == 0 && a.unsaved.items_view().any({ id => !a.drafts.contains(id) }) { return true }
     !a.unsaved.is_empty() && vitals.core.has_passed(a.saved_at, a.now, wait)
 }
 
+/// Runs with every drawing. The box is held before its text is on the disk, and until it is gone from there. So while another window writes, the
+/// hold stays where it is, also when the person already types in the next box.
+fn App.keep_drafts(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs, std.sys.Clock } {
+    if a.typed_in() is .Some(_) && a.save_waits == 0 { a.tell_typed(home, typed) }
+    a.save_drafts(home, false)
+    if a.save_waits == 0 { a.tell_typed(home, typed) }
+}
+
+priv fn App.tell_typed(mut a: App, home: str, typed: std.sync.Channel<str>) needs { std.sys.Fs } {
+    let now = a.typed_in()
+    if now == a.typed_told { return }
+    let _ = typed.try_send(if now is .Some(id) { lock_name(draft_place(load_drafts(home), id, a.on_disk.get_cloned(id) ?? "")) } else { "" })
+    a.typed_told = now
+}
+
 /// Writes changed drafts, not too often unless it is `last`.
-pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
+pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs, std.sys.Clock } {
     if !a.saves_now() && !(last && !a.unsaved.is_empty()) { return }
     a.saved_at = a.now
+    // Two that save in the same moment would each write what they read before, and one text would be gone. On a busy disk the other one can take
+    // long: then this window keeps its text and comes back, and looks only once each time, so that no key waits. One that closes writes in the end,
+    // and so does one that waited for long, so a window that stands still takes nothing with it.
+    match try std.sys.Fs.lock_path_within("$home/drafts.json", std.time.millis(if last { 3000 } else if a.save_waits > 0 { 0 } else { 100 })) {
+        .Ok(lock) => {
+            a.save_waits = 0
+            a.write_drafts(home)
+            std.sys.Fs.Lock.release(move lock)
+        }
+        .Err(e) => {
+            if a.save_waits == 0 { a.save_waits = a.now }
+            if !last && e.kind == .TimedOut && !vitals.core.has_passed(a.save_waits, a.now, STANDS_STILL) { return }
+            a.save_waits = 0
+            a.write_drafts(home)
+        }
+    }
+}
+
+priv fn App.write_drafts(mut a: App, home: str) needs { std.sys.Fs } {
     // Another window may have saved some too, so only those that changed here are replaced.
     let all = load_drafts(home)
-    for id in a.unsaved.items_view() { if a.drafts.get_cloned(id) is .Some(text) { all.insert(id.clone(), text) } else { let _ = all.remove(id) } }
+    for id in a.unsaved.items_view() {
+        let at = draft_place(all, id, a.on_disk.get_cloned(id) ?? "")
+        if a.drafts.get_cloned(id) is .Some(text) { all.insert(at, text) } else { let _ = all.remove(at) }
+    }
     try {
         write_own("$home/drafts.json", std.json.encode(all))?
         a.unsaved.clear()
+        a.on_disk = a.drafts.clone()
         a.save_failed = false
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -45,6 +124,32 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
             a.say("Unsent messages cannot be saved ($kind)", true)
         }
     }
+}
+
+/// What a window alone knows, for the new version in it, which may be one that is made years from now: a field only ever comes to it.
+@derive(std.Json)
+struct Own {
+    /// In `drafts.json` nobody could tell its texts from those of other windows that change with it.
+    pub drafts: Map<str, str> = Map.new()
+    /// So a click on a notification still goes to the window that was used last, see front.blood.
+    pub used_at: u64 = 0
+    /// What the terminal can do. In tmux nothing would say so again until the person leaves the window. Whether they are in it is not handed on.
+    pub tells_focus: bool = false
+}
+
+/// The new version has the same process id.
+priv fn own_file(home: str) -> str needs { std.sys.Process } { "$home/drafts-${std.sys.Process.pid()}.json" }
+
+fn App.hand_on(a: App, home: str) needs { std.sys.Fs, std.sys.Process } {
+    let _ = try write_own(own_file(home), std.json.encode(Own { drafts: a.drafts.clone(), used_at: a.used_at, tells_focus: a.tells_focus }))
+}
+
+/// Takes it, once. Nothing when it could not be written: then it is like any window that opens.
+fn take_own(home: str) -> Option<Own> needs { std.sys.Fs, std.sys.Process } {
+    let path = own_file(home)
+    let own = (try std.json.decode<Own>(std.sys.Fs.read_text(path) ?? "")).ok()
+    let _ = try std.sys.Fs.remove(path)
+    own
 }
 
 /// Writes a file only the owner can read. It is either all there or as it was.

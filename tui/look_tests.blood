@@ -10,7 +10,7 @@ test "colours from the settings are read, and others are named" {
 
 test "the list of settings tells the colours as they are, and old names are still taken" {
     let l = Look {}
-    for (name, c) in [("accent", l.mark), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("bad", l.bad), ("need", l.need), ("cool", l.cool), ("warm", l.warm)] {
+    for (name, c) in [("accent", l.mark), ("text", l.text), ("strong", l.strong), ("soft", l.soft), ("bad", l.bad), ("need", l.need), ("cool", l.cool), ("warm", l.warm), ("green", l.green), ("aqua", l.aqua), ("yellow", l.yellow), ("purple", l.purple)] {
         assert vitals.config.knobs().any({ k => k.name == "theme.$name" && colour_of(k.default) == .Some(c) })
     }
     for name in ["panel", "you", "line", "hit", "ran"] { assert !vitals.config.knobs().any({ k => k.name == "theme.$name" }) }
@@ -63,7 +63,7 @@ test "every key and colour in the list of settings has its place here" {
 }
 
 /// Every text that has to be read.
-const TEXTS: Vec<Ink> = [Ink.Text, .Quiet, .Soft, .Strong, .Live, .Bad, .Need, .Ask, .Mark, .Hit, .Code, .Link, .Word, .Called, .New, .Gone, .Change, .Head, .Said, .Slant]
+const TEXTS: Vec<Ink> = [Ink.Text, .Quiet, .Soft, .Strong, .Live, .Bad, .Need, .Ask, .Mark, .Hit, .Code, .Link, .Word, .Called, .New, .Gone, .Change, .Head, .Below, .Said, .Slant, .Read, .Run, .Search, .Team, .Str, .Num, .Kind, .Func, .Path, .Good, .Warn, .Model]
 
 /// Grounds that people have: black, the dark ones of well-known themes, a strong blue and a strong red one, and light ones.
 const DARK_ONES: Vec<u32> = [0x000000, 0x0D1117, 0x1E1E2E, 0x282C34, 0x002B36, 0x2E3440, 0x300A24, 0x12305A, 0x3A1212]
@@ -72,6 +72,22 @@ const LIGHT_ONES: Vec<u32> = [0xFFFFFF, 0xFDF6E3, 0xEFF1F5, 0xE1E2E7, 0xF6E8D0]
 priv fn seen(ground: u32) -> Seen { Seen { ground: .Some(ui.tokens.PackedColor.hex(ground)) } }
 
 priv fn named(name: str) -> vitals.config.Settings { vitals.config.Settings { theme: vitals.config.Theme { name: name.clone() } } }
+
+/// Degrees between two colours on the wheel of colours, 180 at most.
+priv fn hues_apart(a: ui.tokens.PackedColor, b: ui.tokens.PackedColor) -> f64 {
+    let far = std.f64.abs(hue_of(a) - hue_of(b))
+    if far > 180.0 { 360.0 - far } else { far }
+}
+
+/// From red at 0 over yellow at 60, green and blue back to red.
+priv fn hue_of(c: ui.tokens.PackedColor) -> f64 {
+    let (r, g, b) = ((c.raw() >> 16 & 255).to_f64(), (c.raw() >> 8 & 255).to_f64(), (c.raw() & 255).to_f64())
+    let high = std.num.max<f64>(r, std.num.max<f64>(g, b))
+    let wide = high - std.num.min<f64>(r, std.num.min<f64>(g, b))
+    if wide == 0.0 { return 0.0 }
+    let turn = if high == r { (g - b) / wide } else if high == g { 2.0 + (b - r) / wide } else { 4.0 + (r - g) / wide }
+    60.0 * if turn < 0.0 { turn + 6.0 } else { turn }
+}
 
 test "in every theme and on every ground every text can be read, and what needs the person has a colour of its own" {
     assert contrast_of(Look {}.ground, Look {}.strong) > 20.9
@@ -92,6 +108,8 @@ test "in every theme and on every ground every text can be read, and what needs 
             // They only sort an answer, so they never look like something that needs the person or went wrong.
             for c in [l.cool, l.warm] { assert apart(c, l.need) >= 40 && apart(c, l.bad) >= 40 }
             assert apart(l.cool, l.mark) >= 40
+            // A warning is no question: a pale and a strong yellow are far from each other in numbers, and look alike.
+            if at.ground is .None { assert apart(l.yellow, l.need) >= 30 && "${theme.name} ${hues_apart(l.yellow, l.need) >= 8.0 && hues_apart(l.mark, l.need) >= 8.0}" == "${theme.name} true" }
             // Rank comes from these three, so they must not look alike.
             assert contrast_of(l.strong, l.ground) > contrast_of(l.text, l.ground) && contrast_of(l.text, l.ground) > contrast_of(l.pen(.Quiet, t).foreground, l.ground) && contrast_of(l.pen(.Quiet, t).foreground, l.ground) > contrast_of(l.soft, l.ground)
             // Nothing has a ground of its own.

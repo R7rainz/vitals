@@ -61,15 +61,15 @@ test "a message is read when it comes back under our number, and the second end 
 
 test "a total counts from the start of the conversation, so each turn has only what came on top" {
     // Seven turns of 150 each, in a process of its own, as Claude Code 2.1.358 says it.
-    let (booked, before): (Vec<u64>, u64) = ([], 0)
+    let (booked, before): (Vec<u64>, Spent) = ([], Spent {})
     for n in 1..8u64 {
         let read = ClaudeRead { account: "main", counted: before }
         booked.push(translate(mut read, END.replace("0.001", "${n * 150}e-6"))[0].cost_micros)
-        before = read.counted
+        before = read.counted.clone()
     }
-    assert booked == [150, 150, 150, 150, 150, 150, 150] && before == 1050
+    assert booked == [150, 150, 150, 150, 150, 150, 150] && before.cost == 1050
     // Less than before: it began to count anew.
-    let read = ClaudeRead { account: "main", counted: 1050 }
+    let read = ClaudeRead { account: "main", counted: Spent { cost: 1050 } }
     assert translate(mut read, END.replace("0.001", "0.0002"))[0].cost_micros == 200
 }
 
@@ -221,6 +221,7 @@ test "only an agent that can start helpers is told to" {
     let (mine, its) = (rules_text(turn, ""), rules_text(turn, "", true))
     assert mine.contains("start_helper") && !its.contains("start_helper") && its.contains("You are a helper") && its.ends_with("Change nothing.")
     for text in [mine, its] { assert !text.contains("TEAM") && text.contains("ask_person") }
+    assert person_text("hi", true).contains("start_helper") && !person_text("hi", false).contains("helper") && person_text("hi", false).ends_with("\n\nhi")
 }
 
 test "a chat that only plans gets no shell and no editor, and is told how to hand over its plan" {
@@ -335,8 +336,11 @@ test "it says which commands run in the background, and what ended when it goes 
     assert tasks.len() == 1 && tasks[0].kind == "behind" && tasks[0].call == "2" && tasks[0].text == "Watch the CI run" && tasks[0].detail == "20" && read.behind == 2
     let _ = translate(mut read, r#"{"type":"system","subtype":"task_notification","summary":"Background command \"Serve\" completed"}"#)
     assert translate(mut read, INIT)[0].text == "Background command \"Serve\" completed" && translate(mut read, INIT)[0].text.is_empty()
+    // How one ended is known before it goes on with that. When it began one, or nothing was said, nothing ended.
+    assert tasks[0].why.is_empty()
+    let _ = translate(mut read, r#"{"type":"system","subtype":"task_notification","summary":"CI is green"}"#)
     let none = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#)
-    assert none[0].call == "0" && none[0].text.is_empty() && read.behind == 0
+    assert none[0].call == "0" && none[0].text.is_empty() && none[0].why == "CI is green" && read.behind == 0
     // Nothing that comes there stops the reading.
     assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":"?"}"#).len() < 2
     assert translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed"}"#).is_empty()
@@ -349,4 +353,23 @@ test "a message that comes twice under its number is read once" {
     let _ = b.read(1)
     b.add(Note { id: 1, text: "x" })
     assert [n.id for n in b.new_since([])] == [2]
+}
+
+test "a command that outlived Claude Code is called by its name when it is known which one ended" {
+    for (names, many, i, left, newest, why) in [
+        ("Serve,Watch the CI run", 2u64, 1u64, "1", "Serve", "The command in the background ended: Watch the CI run"),
+        ("Serve,Watch the CI run", 2, 0, "1", "Watch the CI run", "The command in the background ended: Serve"),
+        ("Serve", 1, 0, "0", "", "The command in the background ended: Serve"),
+        // One of them has ended since it told the names.
+        ("Serve,Watch the CI run,Test", 2, 0, "1", "Test", "One of the commands in the background ended"),
+    ] {
+        let e = ended_behind(names.split(","), many, i)
+        assert e.kind == "behind" && e.call == left && e.text == newest && e.why == why
+    }
+    let read = ClaudeRead { account: "a" }
+    let _ = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"Watch the CI run","start_time":20},{"description":"Serve","start_time":10}]}"#)
+    assert read.behind_all == ["Serve", "Watch the CI run"]
+    let b = Notebook {}
+    b.add(Note { id: 0, text: "", hold: true })
+    assert b.holds && b.unread.is_empty()
 }

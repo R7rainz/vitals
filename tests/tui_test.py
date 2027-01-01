@@ -1,6 +1,6 @@
 """Runs the real ./vitals app in a pretend terminal, with the built-in test engine. No network and no AI account needed.
 Usage: ./build.sh && python3 tests/tui_test.py"""
-import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
+import base64, ctypes, fcntl, itertools, json, os, pty, random, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, termios, time, unittest, urllib.request, warnings, zlib
 
 import computer
 
@@ -62,12 +62,13 @@ class App:
         self.size, self.out, self.colours = (height, width), "", colours
         self.before = fresh_terminal()
         path = computer.pretend(home)  # not in the child, which should do nothing but become the app
+        self.began = time.perf_counter()  # getting the terminal ready above can take longer than the app does
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir("/tmp")
             as_if_caught(caught)
             os.execve(f"{ROOT}/vitals", ["vitals", *words, "--port", str(PORT)],
-                      {"PATH": path, "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", **(env or {})})
+                      {"PATH": path, "HOME": home, "TERM": "xterm-256color", "VITALS_HOME": f"{home}/data", "VITALS_NOTIFY": "off", **(env or {})})
         self.resize(height)
 
     def resize(self, height):
@@ -126,6 +127,7 @@ class App:
 class Tui(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-tui-test-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         os.mkdir(f"{self.home}/data", 0o700)
         with open(f"{self.home}/data/accounts.json", "w") as f:
             json.dump([{"id": "one", "kind": "test"}], f)
@@ -357,6 +359,7 @@ class Tui(unittest.TestCase):
     def project(self):
         # Longer than one line of the window, as on some build machines.
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-tui-shop-")) + "/a-folder-with-quite-a-long-name-as-people-have-them"
+        self.addCleanup(shutil.rmtree, os.path.dirname(repo), ignore_errors=True)
         os.mkdir(repo)
         with open(f"{repo}/work.txt", "w") as f:
             f.write("mine\n")
@@ -513,6 +516,38 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
                 self.assertEqual("Nothingwaschanged" in shown, answer == "no", shown)
                 self.assertNotIn(squeeze("already done it"), shown)
 
+    def test_the_chat_says_where_its_agent_really_works(self):
+        repo, link, fake = self.project(), f"{self.home}/shop-link", f"{self.home}/fake-claude"
+        subprocess.run(["git", "-C", repo, "worktree", "add", "-qb", "fix/login", link], check=True)
+        steps = {"there": ("Bash", {"command": f"cd {link} && make"}), "look": ("Read", {"file_path": f"{repo}/work.txt"}), "back": ("Edit", {"file_path": f"{repo}/work.txt"})}
+        with open(fake, "w") as f:  # Claude Code that takes the step that it is asked for
+            f.write(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1] == "auth": sys.exit(1)
+word = json.loads(sys.stdin.readline())["message"]["content"].split()[-1]
+name, given = {steps!r}[word]
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "id": "t1", "name": name, "input": given}}]}}}}))
+print(json.dumps({{"type": "user", "message": {{"content": [{{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}}]}}}}))
+print(json.dumps({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Did " + word}}]}}}}))
+print(json.dumps({{"type": "result", "is_error": False, "result": "Did " + word}}))
+""")
+        os.chmod(fake, 0o755)
+        with open(f"{self.home}/data/accounts.json", "w") as f:
+            json.dump([{"id": "fake", "kind": "claude", "config_dir": f"{self.home}/cfg"}], f)
+        app = self.open(env={"VITALS_CLAUDE": fake})
+        self.see(app, "No agents yet")
+        branch = subprocess.run(["git", "-C", repo, "branch", "--show-current"], capture_output=True, text=True, check=True).stdout.strip()
+        id = self.call("POST", "/api/agents", {"name": "Cook", "dir": repo, "prompt": "there"})["id"]
+        self.chat(app, "Cook")
+        self.see(app, "shop-link branch fix/login worktree")
+        self.assertEqual(self.agent(id)["at"], os.path.realpath(link))
+        for word, place in (("look", "shop-link branch fix/login worktree"), ("back", f"{os.path.basename(repo)} {branch}")):
+            app.keys(word, ENTER)
+            self.see(app, f"Did {word}")
+            self.see(app, place)
+        self.assertEqual(self.agent(id)["at"], "")
+        self.assertNotIn(squeeze("shop-link"), app.screen())
+
     def test_undo_takes_back_changed_files(self):
         repo = self.project()
         app = self.open()
@@ -552,6 +587,43 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
         self.assertEqual(again.end(), 0)
         with open(f"{self.home}/data/drafts.json") as f:
             self.assertEqual(json.load(f), {})
+
+    def test_unsent_text_stays_in_its_window_until_that_is_gone(self):
+        first = self.open()
+        first.keys("step mauve", ENTER)
+        self.see(first, "Test answer from one", 15)
+        first.keys("for this chat")
+        new = self.open(words=("new",))
+        self.see(new, "What should be done in")
+        new.keys("for a new one")
+        time.sleep(1.5)  # both lie on the disk
+        for app in (first, new):
+            app.read(0.1)
+        with open(f"{self.home}/data/drafts.json") as f:
+            self.assertEqual(sorted(json.load(f).values()), ["for a new one", "for this chat"])
+        second = self.open()
+        shown = self.see(second, "Write to step mauve")
+        for text in ("for this chat", "for a new one"):
+            self.assertNotIn(squeeze(text), shown)
+        # One that sends its own text for the same chat takes none of the others away, and neither does its end.
+        second.keys("step two", ENTER)
+        self.until(lambda: "step two" in self.said(self.call("GET", "/api/state")["agents"][0]["id"]))
+        self.see(second, "Write to step mauve")
+        # It is closed with a text of its own, and the next one has that, though the first one still has another for this chat.
+        second.keys("of the second one")
+        self.see(second, "of the second one")
+        second.keys(ESC, "q")
+        self.assertEqual(second.end(), 0)
+        third = self.open()
+        self.assertNotIn(squeeze("for this chat"), self.see(third, "of the second one"))
+        third.keys("\x15")
+        self.see(third, "Write to step mauve")
+        third.keys(ESC, "q")
+        self.assertEqual(third.end(), 0)
+        os.kill(first.pid, signal.SIGKILL)
+        again = self.open()
+        self.see(again, "for this chat")
+        self.see(new, "for a new one")
 
     def test_work_cut_off_by_a_crash_goes_on(self):
         app = self.open()
@@ -804,10 +876,12 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app.keys("\x1b[I", "/settings motion false", ENTER)
         self.see(app, "motion")
         app.read(1)
+        began = time.time()
         still = pictures()
+        took = time.time() - began  # on a busy computer each tenth is longer
         self.assertGreater(moving, 12)
         self.assertGreater(away, 8)  # a pane beside the active one is still in sight
-        self.assertLessEqual(still, 5)  # the clock beside it goes on, once a second
+        self.assertLessEqual(still, took + 2)  # the clock beside it goes on, once a second
         self.call("POST", f"/api/agents/{id}/stop")
         self.until(lambda: self.agent(id)["state"] == "stopped")
         app.keys("/settings motion true", ENTER)
@@ -959,7 +1033,7 @@ if os.fork() == 0:
         # The one that asks comes into the light, and the keys stay with the chat.
         self.call("POST", f"/api/agents/{ids['Baker']}/need", {"text": "Which bread?"})
         shown = self.see(app, "Which bread?")
-        self.assertIn(squeeze("Baker  Which bread?  asks you"), shown)
+        self.assertIn(squeeze("Baker  ?  Which bread?  asks you"), shown)
         self.assertIn("Testanswer", shown)  # the chat is still there
         app.keys("\t")
         self.see(app, "Answer Baker")
@@ -983,6 +1057,30 @@ if os.fork() == 0:
         self.see(app, "✓ Baker", 20)
         app.keys("\t")
         self.see(app, "Enter open")
+
+    def test_a_click_on_a_notification_brings_the_right_window_forward(self):
+        # It only says which windows there are, and the lines that would move them are written down instead.
+        self.fake("rex", """print(json.dumps({"windows": [{"window_id": f"w-{n}", "layers": [{"blocks": [{"block_id": f"block:{n}"}]}]} for n in ("one", "two")]}))""")
+        windows = []
+        for n in ("one", "two"):  # one after the other, so that only the first starts a daemon
+            windows.append(self.open(env={"REX_BLOCK": f"block:{n}", "PATH": f"{self.home}/bin:{os.environ['PATH']}"}))
+            self.see(windows[-1], "No agents yet")
+        one, two = windows
+        ids = {n: self.new(n, "step") for n in ("Shop", "Garden")}
+        self.see(one, "2 agents"), self.see(two, "2 agents")
+        self.chat(one, "Shop"), self.chat(two, "Garden")
+        one.keys("/usage", ENTER)  # another page is before it
+        for app, n, name in ((two, "two", "Garden"), (one, "one", "Shop")):
+            open(f"{self.home}/data/silenced", "w").close()
+            app.keys("\x1b[I")
+            subprocess.run([f"{ROOT}/vitals", "show", ids[name], "--port", str(PORT)], env={**os.environ, "VITALS_HOME": f"{self.home}/data"}, timeout=20, check=True)
+            lines = lambda: [json.loads(x) for x in open(f"{self.home}/data/silenced") if x.startswith("[")]
+            self.until(lambda: one.read(0.1) is not None and two.read(0.1) is not None and len(lines()) == 3)
+            self.assertEqual(lines(), [["/usr/bin/open", "-b", "com.superlogical.rex"], ["rex", "focus", f"w-{n}"], ["rex", "focus", f"block:{n}"]])
+            self.see(app, f"Write to {name}")
+            app.keys("\x1b[O")
+        self.assertFalse(os.path.exists(f"{self.home}/data/open.command"))
+        self.assertTrue(all(r == ["rex", "window", "ls", "--json"] for r in self.ran()))
 
     def test_a_terminal_that_opens_no_pane_is_no_failure_of_the_helper(self):
         self.fake("rex", "sys.exit('no window to split')")

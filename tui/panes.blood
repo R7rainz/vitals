@@ -6,12 +6,40 @@ namespace vitals.tui
 const TIME: u64 = 5
 /// Where the list starts beside a chat.
 const LIST_AT: u64 = 4
+/// The sign of a state before a name, with its blank.
+const SIGNED: u64 = 2
+
+/// The colour of a state, always beside its sign. What waits for something else has a calm one, so that only a question looks like a question.
+fn state_ink(state: str) -> Ink {
+    match state {
+        "working" => .Live
+        "needs_you" => .Need
+        "failed" => .Bad
+        "cut_off" => .Warn
+        "queued" => .Read
+        "stopped" => .Quiet
+        _ => .Good
+    }
+}
 
 /// The sign of its state. One that waits for its helpers does not get the one for finished.
-fn App.sign_of(a: App, x: vitals.core.Agent) -> str {
+fn App.sign_of(a: App, x: vitals.core.Agent) -> Piece {
     let (busy, _) = a.helpers_of(x.id)
-    a.look.sign(if x.state == "idle" && busy > 0 { "queued" } else { state_of(x) })
+    let state = if x.state == "idle" && busy > 0 { "queued" } else { state_of(x) }
+    Piece { text: a.look.sign(state), ink: state_ink(state) }
 }
+
+/// What an agent does now. While a step runs, its first word has the colour of that kind of step, as in the chat.
+fn now_pieces(x: vitals.core.Agent, text: str, ink: Ink) -> Vec<Piece> {
+    let n = x.beats.len()
+    if x.phase != "runs" || n < 2 || x.beats.byte(n - 1) != '.' { return [Piece { text: text.clone(), ink }] }
+    let end = text.find(" ") ?? text.len()
+    let kind: Ink = match x.beats.byte(n - 2) { 'r' => .Read, 'e' => .Change, 'x' => .Run, 's' => .Search, _ => .Team }
+    [Piece { text: text[0..end].clone(), ink: kind }, Piece { text: text[end..].clone(), ink }]
+}
+
+/// The colour of an account by how it is.
+fn account_ink(state: str) -> Ink { match state { "ready" => .Good, "off" => .Soft, "login" => .Need, _ => .Bad } }
 
 /// The end of its row in a list: a word where the person should know, else how long. `asks` when a helper it hides asks.
 fn App.side_of(a: App, x: vitals.core.Agent, asks: bool) -> Piece {
@@ -19,7 +47,7 @@ fn App.side_of(a: App, x: vitals.core.Agent, asks: bool) -> Piece {
     match state_of(x) {
         "needs_you" => Piece { text: "asks you", ink: .Need }
         "failed" => Piece { text: "failed", ink: .Bad }
-        "cut_off" => Piece { text: "cut off", ink: .Quiet }
+        "cut_off" => Piece { text: "cut off", ink: .Warn }
         "queued" if !asks => Piece { text: "waiting ${brief(x, a.known_at())}", ink: .Soft }
         "idle" if busy > 0 && !asks => Piece { text: "waiting ${brief(x, a.known_at())}", ink: .Soft }
         _ => if asks { Piece { text: "asks you", ink: .Need } } else { Piece { text: brief(x, a.known_at()), ink: .Soft } }
@@ -40,7 +68,7 @@ fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     v.col(width: wide(width), height: wide(rows), clip: true) { mut v =>
         if rows < tips.len() + 2 { return }
         for _ in 0..(rows - tips.len()) / 2 { a.line(mut v, t, width, false, []) }
-        for (key, does) in tips { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", a.margin())}${fill(key, 17)}", ink: .Text }, Piece { text: does.clone(), ink: .Soft }]) }
+        for (key, does) in tips { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", a.margin())}${fill(key, 17)}", ink: .Mark }, Piece { text: does.clone(), ink: .Soft }]) }
     }
     a.draw_box(mut v, t, width)
 }
@@ -48,32 +76,40 @@ fn App.draw_fresh(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
 /// Rows over the agents in the list beside a chat.
 fn App.list_top(a: App) -> u64 { if !a.is_roomy() { 1 } else { a.air_above() + 2 } }
 
+/// Its cells beside a chat, and where its text starts. A line at its end takes one from the blank ones before the text, never from a name.
+fn App.panel_cells(a: App) -> (u64, u64) { if a.has_lines() { (a.panel() - 1, LIST_AT - 1) } else { (a.panel(), LIST_AT) } }
+
 /// The list beside a chat: its title, the agents, and the numbers in line with the last row of the app.
 fn App.draw_panel(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let edge = std.text.repeat(" ", LIST_AT)
-    for _ in 0..a.air_above() { a.line(mut v, t, a.panel(), false, []) }
+    let (width, at) = a.panel_cells()
+    let edge = std.text.repeat(" ", at)
+    for _ in 0..a.air_above() { a.line(mut v, t, width, false, []) }
     // Where people meet it, it says how to open and close it.
-    a.line(mut v, t, a.panel(), false, [Piece { text: "${edge}Agents", ink: .Quiet }, Piece { text: pad_left("Ctrl+L", a.panel() - 1 - LIST_AT - "Agents".len()), ink: .Soft }])
+    a.line(mut v, t, width, false, [Piece { text: "${edge}Agents", ink: .Head }, Piece { text: pad_left("Ctrl+L", width - 1 - at - "Agents".len()), ink: .Soft }])
     v.on_click(Msg.Click { on: .List })
-    if a.is_roomy() { a.line(mut v, t, a.panel(), false, []) }
-    v.col(width: wide(a.panel()), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
-    if !a.list_foot().is_empty() { a.line(mut v, t, a.panel(), false, []) }
-    for w in a.list_foot() { a.line(mut v, t, a.panel(), false, [Piece { text: ui.tokens.fit("$edge${w.row()}", a.panel() - 1, .Right), ink: w.ink }]) }
+    if a.is_roomy() { a.line(mut v, t, width, false, []) }
+    v.col(width: wide(width), height: wide(a.list_rows()), clip: true) { mut v => a.draw_list(mut v, t) }
+    if !a.list_foot().is_empty() { a.line(mut v, t, width, false, if a.has_lines() { [Piece { text: "$edge${std.text.repeat("─", width - at - 1)}", ink: .Rule }] } else { [] }) }
+    for w in level(a.list_foot(), width - 1 - at) {
+        let parts: Vec<Piece> = [Piece { text: edge.clone() }]
+        parts.append_move(w.pieces(width - 1 - at))
+        a.line(mut v, t, width, false, parts)
+    }
 }
 
 /// Whether a blank row goes before row `r`: teams stand apart, and those at rest close together.
 priv fn App.is_apart(a: App, r: u64) -> bool { r > 0 && a.rows[r].depth == 0 && !(a.is_at_rest(r) && a.is_at_rest(r - 1)) }
 priv fn App.is_at_rest(a: App, r: u64) -> bool { a.rows[r].depth == 0 && !a.rows[r].asks && a.name_ink(a.agents[a.rows[r].at]) is .Soft }
 
-/// One line for each agent: its name, the branch of its own copy, a beat while it works, and how long. Helpers stand further in under
-/// their lead. What it does stands there too where the list has the whole window.
+/// One line for each agent: the sign of its state, its name, the branch of its own copy or of where it works instead, a wave while it works, and how long. Helpers stand
+/// further in under their lead. What it does stands there too where the list has the whole window.
 fn App.draw_list(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
-    let (width, beside, listed) = (a.list_width(), a.has_both(), a.list_rows())
-    let from = if beside { LIST_AT } else { std.num.max<u64>(a.margin(), 2) }
+    let (beside, listed) = (a.has_both(), a.list_rows())
+    let (width, from) = if beside { a.panel_cells() } else { (a.list_width(), std.num.max<u64>(a.margin(), 2)) }
     let room = std.u64.saturating_sub(width, from + if beside { 1 } else { a.margin() })
     let longest: u64 = 0
     for r in a.rows { longest = std.num.max<u64>(longest, a.agents[r.at].name.str_width() + 2 * r.depth) }
-    let names = if beside { room } else { std.num.min<u64>(std.num.max<u64>(longest + 4, 10), room / 2) }
+    let names = if beside { room } else { std.num.min<u64>(std.num.max<u64>(longest + 4 + SIGNED, 10), room / 2) }
     let apart: u64 = 0
     for r in 0..a.rows.len() { if a.is_apart(r) { apart += 1 } }
     let airy = a.is_roomy() && a.rows.len() + apart <= listed
@@ -95,22 +131,25 @@ priv fn App.draw_agent(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: u64, width
     if names < room { side.text = side.text.replace("waiting ", "") }
     let beats = state_of(x) == "working" && !row.asks
     let end = if beats { SMALL + TIME } else { side.text.str_width() + 1 }
-    let left = std.u64.saturating_sub(if names < room { names } else { std.u64.saturating_sub(room, end + 1) }, deep)
+    let left = std.u64.saturating_sub(if names < room { names } else { std.u64.saturating_sub(room, end + 1) }, deep + SIGNED)
     let name = ui.tokens.fit(clean(x.name, false), left, .Right)
+    let sign = a.sign_of(x)
     let parts: Vec<Piece> = [
         a.mark_of(r, here, from)
-        Piece { text: "${std.text.repeat(" ", deep)}$name", ink: if here { .Strong } else { a.name_ink(x) } }
+        Piece { text: "${std.text.repeat(" ", deep)}${sign.text} ", ink: sign.ink }
+        Piece { text: name.clone(), ink: if here { .Mark } else { a.name_ink(x) } }
     ]
-    let used = deep + name.str_width()
+    let used = deep + SIGNED + name.str_width()
     // The number of those it hides, and its branch where that has room as a whole.
-    for more in [if row.folded > 0 { "+${row.folded}" } else { "" }, branch_word(x)] {
-        if more.is_empty() || used + 2 + more.str_width() > deep + left { continue }
-        parts.push(Piece { text: "  $more", ink: .Soft })
+    for (more, ink) in [(if row.folded > 0 { "+${row.folded}" } else { "" }, Ink.Team), (a.place_word(x), Ink.Kind)] {
+        if more.is_empty() || used + 2 + more.str_width() > deep + SIGNED + left { continue }
+        parts.push(Piece { text: "  $more", ink })
         used += 2 + more.str_width()
     }
     if names < room {
         let words = std.u64.saturating_sub(room, names + 2 + end + 1)
-        parts.push(Piece { text: "${std.text.repeat(" ", names - used + 2)}${pad(row_words(x, a.helpers_of(x.id), a.known_at()), words)}", ink: if x.state == "needs_you" { .Need } else if x.is_busy() { .Quiet } else { .Soft } })
+        parts.push(Piece { text: std.text.repeat(" ", std.u64.saturating_sub(names + 2, used)) })
+        parts.append_move(now_pieces(x, pad(row_words(x, a.helpers_of(x.id), a.known_at()), words), if x.state == "needs_you" { .Need } else if x.is_busy() { .Quiet } else { .Soft }))
         used = names + 2 + words
     }
     parts.push(Piece { text: std.text.repeat(" ", std.u64.saturating_sub(room, used + end)) })
@@ -134,7 +173,7 @@ fn App.draw_story(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
         a.line(mut v, t, width, false, [
             Piece { text: "${if column == a.focus { a.look.cursor.clone() } else { " " }}$edge", ink: .Mark }
             Piece { text: title.clone(), ink: if column == a.focus { .Strong } else { .Soft } }
-            Piece { text: "   $word", ink: ink_of(state_of(x)) }
+            Piece { text: "   $word", ink: a.sign_of(x).ink }
             Piece { text: "   ${pad(r.place_words(), std.u64.saturating_sub(room, title.str_width() + word.str_width() + time.str_width() + 6))}$time", ink: .Soft }
         ])
         if a.is_roomy() { a.line(mut v, t, width, false, []) }
@@ -170,8 +209,8 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
             let n = before + at
             let blank = l.pieces.is_empty()
             let lit = !blank && (picked || here && r.hit == .Some(item.seq) && !r.search.is_empty() && !(item.kind is .Fold | .Pulse))
-            let said = if blank { "" } else { time.clone() }
-            if !blank { time = "" }
+            let said = if blank || l.mute { "" } else { time.clone() }
+            if !blank && !l.mute { time = "" }
             if skip > 0 {
                 skip -= 1
                 continue
@@ -186,18 +225,27 @@ fn App.draw_items(a: App, mut v: tui.View<Msg>, t: tui.Theme, r: Reader, width: 
             let at_sign = std.u64.saturating_sub(margin, 2)
             let gap = margin - at_sign - 1 + l.indent
             if l.bar is .Some(x) && x < l.indent {
-                pieces.insert(0, Piece { text: "$BAR${std.text.repeat(" ", l.indent - x - 1)}", ink: .Rule }) ?? ()
+                pieces.insert(0, Piece { text: "$BAR${std.text.repeat(" ", l.indent - x - 1)}", ink: a.look.dimmed(l.bar_ink, t) }) ?? ()
                 gap -= l.indent - x
             }
             // As far as the text below it goes.
             let (end, edge) = (l.indent + join_text(l.pieces).str_width() + 1, std.num.min<u64>(std.u64.saturating_sub(width, 2 * margin), l.indent + READ))
             if l.ruled && end < edge { pieces.push(Piece { text: " ${std.text.repeat("─", edge - end)}", ink: .Rule }) }
+            if l.edge >= end { pieces.push(Piece { text: "${std.text.repeat(" ", l.edge + 1 - end)}$BAR", ink: .Rule }) }
             pieces.insert(0, Piece { text: "${std.text.repeat(" ", at_sign)}$sign${std.text.repeat(" ", gap)}", ink: .Mark }) ?? ()
             if !said.is_empty() { pieces.push(Piece { text: pad_left(said, std.u64.saturating_sub(width, margin + join_text(pieces).str_width())), ink: .Soft }) }
             a.line(mut v, t, width, false, pieces)
         }
     }
 }
+
+/// `ink` for a thin line: some of its colour, so it stays behind the words.
+priv fn Look.dimmed(l: Look, ink: Ink, t: tui.Theme) -> Ink {
+    if t.depth is .Mono || ink is .Rule { return ink }
+    .Shown { id: ui.tokens.PackedColor.tint(l.ground, l.pen(ink, t).foreground, DIMMED).raw() & 0xFFFFFF }
+}
+
+const DIMMED: u8 = 140
 
 /// Stands beside what the person wrote.
 fn own_sign(t: tui.Theme) -> str { if t.depth is .Mono { ">" } else { OWN } }
@@ -215,7 +263,7 @@ fn App.draw_accounts(a: App, mut v: tui.View<Msg>, t: tui.Theme, list: Vec<vital
             let x = list[i]
             let here = i == a.account_at
             let health = health_of(x, a.tokens_on(x.id), a.now)
-            let ink: Ink = match x.state { "ready" => .Live, "off" => .Soft, _ => .Bad }
+            let ink = account_ink(x.state)
             let sign = match x.state { "ready" => a.look.working.clone(), "off" => a.look.queued.clone(), _ => a.look.failed.clone() }
             let room = std.u64.saturating_sub(width, title + kind + 9)
             a.line(mut v, t, width, here, [
@@ -224,7 +272,7 @@ fn App.draw_accounts(a: App, mut v: tui.View<Msg>, t: tui.Theme, list: Vec<vital
                 Piece { text: "$sign ", ink }
                 Piece { text: pad(title_of(x), title), ink: .Strong }
                 Piece { text: " ${pad(kind_of(x), kind)} ", ink: .Soft }
-                Piece { text: ui.tokens.fit(health, room, .Right), ink: if x.state is "ready" | "off" { .Text } else { .Bad } }
+                Piece { text: ui.tokens.fit(health, room, .Right), ink: if x.state == "ready" { .Text } else { ink } }
             ])
             v.on_click(Msg.Click { on: .Account { at: i } })
         }
@@ -251,9 +299,10 @@ fn App.draw_form(a: App, mut v: tui.View<Msg>, t: tui.Theme, f: Form) {
     let (height, airy) = form_height(f, a.height)
     let left = (a.width - width) / 2
     let top = std.u64.saturating_sub(a.height, height) / 2
-    v.overlay("form", anchor: .Absolute, offset_x: left.to_i16(), offset_y: top.to_i16(), width: wide(width), height: wide(height),
-        background: t.overlay, padding: .xy(2, 1), backdrop: false) { mut v =>
-        a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Strong }])
+    // With an edge its title stands there.
+    let lines = a.has_lines()
+    a.window(mut v, t, "form", (left, top), (width, height - if lines { 1 } else { 0 }), [Piece { text: f.title.clone(), ink: .Head }], .Live, .xy(2, 1), true) { mut v =>
+        if !lines { a.line(mut v, t, inner, false, [Piece { text: f.title.clone(), ink: .Head }]) }
         for i in 0..f.fields.len() {
             if airy { a.line(mut v, t, inner, false, []) }
             a.draw_field(mut v, t, f, i, inner)

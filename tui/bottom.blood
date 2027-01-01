@@ -39,36 +39,30 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let hints: Vec<Hint> = if opened || wanted { a.hints() } else if a.runs_box() { [hint("Enter", terminal.KEY_ENTER, IN_SHELL)] } else { [] }
     // What the next message goes to says nothing about what has opened, and its keys need the room.
     let facts = a.has_box() && !opened
-    let numbers = if facts && hints.is_empty() { a.foot_numbers(width / 2) } else { [] }
-    let left: Vec<(Piece, Option<Target>)> = if facts { a.tags() } else { [] }
+    let left: Vec<(Vec<Piece>, Option<Target>)> = if facts { a.tags() } else { [] }
     let taken = 2 * a.margin()
-    for (p, _) in left { taken += p.text.str_width() }
+    for (p, _) in left { taken += join_text(p).str_width() }
     let room = std.u64.saturating_sub(width, taken)
+    let numbers = if facts && hints.is_empty() { a.foot_numbers(std.num.max<u64>(width / 2, std.u64.saturating_sub(room, KEYS_APART))) } else { [] }
     if facts {
         let least = if hints.is_empty() { wide_of(numbers) } else if a.is_writing() { cells_of([hints[0].clone()]) } else { cells_of([hints[0].clone(), hints[hints.len() - 1].clone()]) }
         // While single keys work, the first of them and the one that shows all come before every fact.
-        while room < least && left.len() > 1 { room += (left.pop() ?? break).0.text.str_width() }
-        // The folder and the branch take what is left.
-        let place = a.place(std.u64.saturating_sub(room, if least == 0 { 0 } else { least + KEYS_APART }))
-        if !place.is_empty() {
-            left.push((Piece { text: place.clone(), ink: .Soft }, .None))
-            room -= place.str_width()
-        }
+        while room < least && left.len() > 1 { room += join_text((left.pop() ?? break).0).str_width() }
     }
     let shown = hints_that_fit(hints, std.u64.saturating_sub(room, if facts { KEYS_APART } else { 0 }), a.look.keys.menu)
     v.row(width: wide(width), height: .fixed(1), clip: true) { mut v =>
-        a.line(mut v, t, a.margin(), false, [])
+        a.line(mut v, t, a.margin(), false, [Piece { text: a.sign_of_life() }])
         for (p, target) in left {
-            a.line(mut v, t, p.text.str_width(), false, [p.clone()])
-            if target is .Some(on) { v.on_click(Msg.Click { on: on.clone() }) }
+            a.line(mut v, t, join_text(p).str_width(), false, p.clone())
+            if target is .Some(on) { v.on_click(Msg.Click { on }) }
         }
         // Beside the facts they stand at the right.
         if facts { v.spacer(wide(std.u64.saturating_sub(room, if shown.is_empty() { wide_of(numbers) } else { cells_of(shown) })), .fixed(1)) }
-        v.row(height: .fixed(1), gap: APART.to_u8()) { mut v => for w in numbers { a.line(mut v, t, w.row().str_width(), false, [Piece { text: w.row(), ink: w.ink }]) } }
+        v.row(height: .fixed(1), gap: APART.to_u8()) { mut v => for w in numbers { a.line(mut v, t, w.row().str_width(), false, w.pieces(w.row().str_width())) } }
         v.row(height: .fixed(1), gap: KEYS_APART.to_u8()) { mut v =>
             for h in shown {
                 v.rich(width: .Hug, height: .fixed(1)) { mut v =>
-                    v.span(h.key, a.look.pen(.Text, t))
+                    v.span(h.key, a.look.pen(.Mark, t))
                     v.span(" ${h.label}", a.look.pen(.Soft, t))
                 }
                 if h.code != 0 { v.on_click(Msg.Click { on: .Key { code: h.code } }) }
@@ -79,28 +73,20 @@ fn App.draw_bottom(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
 
 /// What it may do, which model answers and how hard it thinks when that is not the usual, each to click. In that order, because where it is
 /// narrow the last ones go first.
-priv fn App.tags(a: App) -> Vec<(Piece, Option<Target>)> {
+priv fn App.tags(a: App) -> Vec<(Vec<Piece>, Option<Target>)> {
     let (model, effort) = (model_name(a.model_now()), clean(a.effort_now(), false))
-    let out: Vec<(Piece, Option<Target>)> = [
-        (Piece { text: "${clean(a.mode_now(), false)}   ", ink: .Live }, .Some(Target.Mode))
-        (Piece { text: "${if model.is_empty() { "default model" } else { model }}${if effort.is_empty() { "   " } else { " " }}", ink: .Soft }, .Some(Target.Model))
-    ]
-    if !effort.is_empty() { out.push((Piece { text: "$effort   ", ink: .Soft }, .Some(Target.Effort))) }
-    out
-}
-
-/// The folder and the branch in at most `width` cells. Nothing where not even the folder fits.
-priv fn App.place(a: App, width: u64) -> str {
-    let dir = a.dir_now()
-    let branch = ""
-    if a.find(a.cursor) is .Some(i) {
-        dir = project_dir(a.agents[i])
-        branch = branch_word(a.agents[i])
+    let modes: Vec<Piece> = []
+    for mode in std.text.split(clean(a.mode_words(), false), THEN) {
+        if !modes.is_empty() { modes.push(Piece { text: THEN.clone(), ink: .Soft }) }
+        modes.push(Piece { text: mode.clone(), ink: mode_ink(mode) })
     }
-    if branch.is_empty() { branch = a.branches.get_cloned(dir) ?? "" }
-    let path = short_dir(dir, a.user_home)
-    let folder = clean(path[(path.rfind("/") ?? 0) + if path.contains("/") { 1 } else { 0 }..].clone(), false)
-    if folder.str_width() > width { "" } else if branch.is_empty() { folder } else { ui.tokens.fit("$folder   ${clean(branch, false)}", width, .Right) }
+    modes.push(Piece { text: "   " })
+    let out: Vec<(Vec<Piece>, Option<Target>)> = [
+        (move modes, .Some(Target.Mode))
+        ([Piece { text: "${if model.is_empty() { "default model" } else { model }}${if effort.is_empty() { "   " } else { " " }}", ink: .Model }], .Some(Target.Model))
+    ]
+    if !effort.is_empty() { out.push(([Piece { text: "$effort   ", ink: .Quiet }], .Some(Target.Effort))) }
+    out
 }
 
 /// Cells between two keys.
@@ -223,3 +209,7 @@ pub fn App.hints(a: App) -> Vec<Hint> {
 fn hint(key: str, code: u32, label: str) -> Hint { Hint { key: key.clone(), code, label: label.clone() } }
 
 fn letter(code: u32, label: str) -> Hint { hint(key_name(code), code, label) }
+
+/// A blank that is another one each second, and looks the same. Rex can miss to show a pane until something in it changes, and a chat at rest
+/// changes nothing. So it looked empty until the mouse moved over it.
+fn App.sign_of_life(a: App) -> str { if a.beside.place.terminal is .Rex && a.now / 1000 % 2 == 1 { "\u{a0}" } else { " " } }

@@ -253,13 +253,36 @@ test "the question for trust shows what the servers of the project would start, 
     let _ = app.on_msg(.Answer { call: ask.clone(), text: std.json.encode(t) })
     let text = picture(mut app, 80, false)
     assert text.contains("mail: npx -y @acme/mail") && text.contains("db: sh -c \\u{1b}[2Jrm") && text.contains("/work/shop")
-    // A long list says that there is more, and leaves room for the answer.
+    // A long list says that there is more, and leaves room for the answer. The first one takes no row from what the second starts.
+    t.starts[0] = "mail: npx -y @acme/mail  with ${std.text.repeat("NAME=value, ", 60)}"
+    app.confirm = .None
+    let _ = app.on_msg(.Answer { call: ask.clone(), text: std.json.encode(t) })
+    app.fit(80, 24, app.now)
+    let text = picture(mut app, 80, false)
+    assert text.contains("mail: npx") && text.contains("db: sh -c") && text.contains(" more lines. A taller window shows them") && !app.hides_command()
+    // A yes without any server in sight would be blind.
+    app.fit(80, 18, app.now)
+    assert app.hides_command()
+    // With more servers than rows a yes does not count, and the question says why and what helps. An evil one could be last.
     for i in 0..60 { t.starts.push("more$i: run") }
     app.confirm = .None
     let _ = app.on_msg(.Answer { call: ask, text: std.json.encode(t) })
     app.fit(80, 24, app.now)
     let text = picture(mut app, 80, false)
-    assert text.contains("mail: npx") && text.contains(" more lines. A taller window shows them") && !text.contains("more59") && !app.hides_command()
+    assert text.contains("mail: npx") && !text.contains("more59") && text.contains(" more servers. A yes counts only when each of them has a row here") && text.contains("Make this window taller") && text.contains("/servers")
+    assert app.hides_command() && !text.contains("trust it") && text.contains("any other key")
+    app.calls.clear()
+    press(mut app, "yY")
+    assert app.calls.is_empty() && app.confirm is .Some(_)
+    // One row for each is enough, even when the first has more to say.
+    app.fit(80, 84, app.now)
+    let tall = tui.TestApp.new<Msg>(80, 84)
+    tall.draw { mut v => app.draw(mut v) }
+    let text = tall.text()
+    assert text.contains("more59: run") && text.contains(" more lines. A taller window shows them") && text.contains("trust it")
+    app.now += PAUSE_MS
+    press(mut app, "y")
+    assert app.calls == [Call.SetTrust { id: "c", trust: true, seen: "abc" }]
 }
 
 test "a check is saved only after the whole command and the project were on the screen" {

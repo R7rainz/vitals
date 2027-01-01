@@ -1,0 +1,47 @@
+/// What has which colour around the chat. A colour never stands without its sign, word or number.
+namespace vitals.tui
+
+test "every state has a sign and a colour of its own, and only a question has that of a question" {
+    let app = App {}
+    let seen: Vec<str> = []
+    for state in ["working", "needs_you", "failed", "cut_off", "queued", "stopped", "idle"] {
+        let word = "${state_ink(state)}"
+        assert !seen.contains(word) && !app.look.sign(state).is_empty()
+        assert (state_ink(state) == Ink.Need) == (state == "needs_you")
+        seen.push(word)
+    }
+}
+
+test "each mode has its own colour" {
+    assert mode_ink("auto") == Ink.Good && mode_ink("plan") == Ink.Read && mode_ink("ask") == Ink.Run
+}
+
+test "a share is green, then yellow, then red, on the edge too" {
+    for (x, ink) in [(0.0f64, Ink.Good), (0.59, Ink.Good), (0.61, Ink.Warn), (0.89, Ink.Warn), (0.9, Ink.Bad), (1.4, Ink.Bad)] { assert ink_of_share(x, 0.9) == ink }
+}
+
+test "what an agent does now has the colour of the step only while that step runs, and its text stays the same" {
+    let x = vitals.core.Agent { phase: "runs", beats: "r2x.", ..some_agent("a", "working") }
+    let parts = now_pieces(x, "Runs the tests", .Quiet)
+    assert parts.len() == 2 && parts[0].ink == Ink.Run && parts[0].text == "Runs" && join_text(parts) == "Runs the tests"
+    x.phase = "writes"
+    assert now_pieces(x, "Writing", .Quiet).len() == 1
+    x.phase = "runs"
+    for beats in ["", ".", "x", "x3"] {
+        x.beats = beats.clone()
+        assert join_text(now_pieces(x, "Runs", .Quiet)) == "Runs"
+    }
+    assert join_text(now_pieces(x, "", .Quiet)).is_empty()
+}
+
+test "pieces are cut to their room as one text, and none is drawn empty" {
+    let parts: Vec<Piece> = [Piece { text: "week  " }, Piece { text: "" }, Piece { text: "91%", ink: .Bad }, Piece { text: "  until 15:40" }]
+    assert join_text(fit_pieces(parts, 40)) == "week  91%  until 15:40" && fit_pieces(parts, 40).len() == 3
+    assert fit_pieces(parts, 9).len() == 2 && fit_pieces(parts, 0).is_empty()
+    for room in 0u64..30 { assert join_text(fit_pieces(parts, room)).str_width() <= room }
+}
+
+test "only a real command is coloured as one while it is typed" {
+    let app = App {}
+    assert app.is_command("/model opus") && app.is_command("/usage") && !app.is_command("/usr/bin/env") && !app.is_command("model") && !app.is_command("/")
+}

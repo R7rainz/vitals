@@ -64,6 +64,8 @@ const R_SERVER_NEED: u32 = 62
 const R_RUN: u32 = 63
 const R_RUN_END: u32 = 64
 const R_WAITS: u32 = 65
+const R_SHORTEN: u32 = 66
+const R_APP: u32 = 67
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -86,7 +88,7 @@ pub struct PersonWaits { pub person: bool = false }
 @derive(std.Json)
 pub struct TurnStop { pub note: str = "", pub spares: u64 = 0 }
 
-/// How many open apps were told to go to the agent.
+/// How many open apps were told to go to the agent, see `show_in_one`.
 @derive(std.Json)
 pub struct Shown { pub apps: u64 }
 
@@ -96,6 +98,9 @@ struct NewCheck { command: str }
 /// `seen` is the fingerprint that came with the question.
 @derive(std.Json)
 struct NewTrust { trust: bool, seen: str }
+
+@derive(std.Json)
+struct ShortenWish { wish: str = "" }
 
 @derive(std.Json)
 struct Undo { seq: u64, sure: bool = false }
@@ -169,6 +174,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/api/servers", R_SERVERS)?
     b.add(.Post, "/api/servers", R_SERVER_SWITCH)?
     b.add(.Post, "/api/agents/{id}/undo", R_UNDO)?
+    b.add(.Post, "/api/agents/{id}/compact", R_SHORTEN)?
     b.add(.Post, "/api/agents/{id}/review", R_REVIEW)?
     b.add(.Post, "/api/agents/{id}/continue", R_CONTINUE)?
     b.add(.Post, "/api/continue", R_CONTINUE_ALL)?
@@ -180,6 +186,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Get, "/api/elsewhere", R_ELSEWHERE)?
     b.add(.Post, "/api/elsewhere", R_TAKE_OVER)?
     b.add(.Get, "/api/facts", R_FACTS)?
+    b.add(.Post, "/api/apps/{id}", R_APP)?
     b.add(.Get, "/api/deleted", R_DELETED)?
     b.add(.Post, "/api/deleted/{id}", R_BRING_BACK)?
     b.add(.Delete, "/api/deleted/{id}", R_DELETE_FOR_GOOD)?
@@ -187,7 +194,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
 
 /// `user` is the person's own folder, `places` where other programs keep their chats, and `lists` the file with the person's MCP servers.
 pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vitals.elsewhere.Places, lists: str): http.Exchange
-    needs { Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Apps, Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
 
@@ -197,7 +204,8 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vital
         if guard(req, key, port) is .Some(refusal) { return .Reply(refusal) }
         if meta.route_id == R_HELLO { return .Reply(http.Response.text(200, vitals.core.proof_of(key, req.param(0) ?? "", port))) }
         if meta.route_id == R_STREAM {
-            if !http.SseHub.subscribe(meta.conn_id, "all") { return .Reply(problem(503, "Too many open pages")) }
+            let app = std.url.query_param(std.bytes.to_str(req.query()) ?? "", "app") ?? ""
+            if !http.SseHub.subscribe(meta.conn_id, "all") || !http.SseHub.subscribe(meta.conn_id, line_of(app)) { return .Reply(problem(503, "Too many open pages")) }
             return .Sse { head: http.ResponseHead.sse() }
         }
         .Reply(answer(meta, req, slots, user, places, lists))
@@ -205,7 +213,7 @@ pub layer Exchange.Api(key: str, port: u64, slots: u64, user: str, places: vital
 }
 
 priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str, places: vitals.elsewhere.Places, lists: str) -> http.Response
-    needs { Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
+    needs { Apps, Keepers, OwnCommands, Others, Addresses, Logins, Monitor, Updates, Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process }
 {
     match meta.route_id {
         // No web page: a browser would send its key to other programs on this machine.
@@ -226,6 +234,13 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
             http.Response.json(200, Nothing {})
         }
         R_LOGIN | R_LOGIN_NEW | R_LOGIN_VIEW | R_LOGIN_END | R_LOGIN_CODE => login(meta.route_id, req)
+        R_APP => {
+            let id = req.param(0) ?? ""
+            let w = req.json<Window>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+            if !vitals.core.is_safe_id(id) { return problem(422, "This is not the name of an app") }
+            heard_app(id, w)
+            http.Response.json(200, Nothing {})
+        }
         R_WIDGETS => http.Response.json(200, widgets())
         R_UPDATES => http.Response.json(200, Updates.news())
         R_UPDATES_LOOK => http.Response.json(200, Updates.look())
@@ -255,7 +270,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
         R_ELSEWHERE | R_TAKE_OVER | R_FACTS => elsewhere(meta.route_id, req, places)
         R_SERVERS | R_SERVER_SWITCH => servers_view(req, lists, meta.route_id == R_SERVER_SWITCH)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
+        R_EVENTS | R_PROMPT | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_SHORTEN | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -306,8 +321,13 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                     current(agent.id)
                 }
                 R_UNDO => undo(req, agent)
+                R_SHORTEN => {
+                    let ask = req.json<ShortenWish>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
+                    ask_to_shorten(agent.id, ask.wish) catch { No { status, message } => return problem(status, message) }
+                    current(agent.id)
+                }
                 R_REVIEW => review(agent)
-                R_SHOW => http.Response.json(200, Shown { apps: http.SseHub.publish("all", http.SseFrame { event: "show", data: agent.id.clone() }) })
+                R_SHOW => http.Response.json(200, Shown { apps: show_in_one(agent.id) })
                 R_CONTINUE => {
                     go_on(agent, user) catch { No { status, message } => return problem(status, message) }
                     current(agent.id)
@@ -471,7 +491,7 @@ priv fn check(route: u32, req: http.Request, agent: vitals.core.Agent) -> http.R
 
 /// Whether the project's own Claude settings count. Each answer is on record, because an agent on this machine could do this as well.
 priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: str) -> http.Response
-    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio }
+    needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock, Queue }
 {
     let home = vitals.core.Hub.home()
     // A chat that came back may have no copy yet. The answer belongs to its project in any case.
@@ -479,8 +499,15 @@ priv fn trust(route: u32, req: http.Request, agent: vitals.core.Agent, lists: st
     try {
         if route == R_TRUST_SET {
             let answer = req.json<NewTrust>()?
+            let had = vitals.core.trust_of(home, dir).on
             vitals.core.set_trust(home, dir, answer.trust, answer.seen)?
-            tell(agent.id, "note", answered_trust(answer.trust, vitals.core.trust_of(home, dir).on))
+            hold_rested()
+            let by_now = vitals.core.trust_of(home, dir)
+            tell(agent.id, "note", answered_trust(answer.trust, by_now.on))
+            // Its settings never count in `ask`, and its MCP servers end with the no.
+            if had && !by_now.on {
+                tell_at_work(agent.id, [(a.clone(), "trusted") for a in vitals.core.Hub.all() if a.is_in_turn() && a.turn_mode != vitals.core.ASK && vitals.core.project_at(a.dir).1 == by_now.project])
+            }
         }
         let now = vitals.core.trust_of(home, dir)
         if now.servers { now.starts = vitals.servers.starts_of(home, lists, dir) }
@@ -498,8 +525,9 @@ priv fn stop_turn(agent: vitals.core.Agent) -> http.Response
 {
     let helpers = below(agent.id).filter({ h => occupied(h) }).len()
     let all = "stops the agent${if helpers == 0 { "" } else if helpers == 1 { " and 1 helper" } else { " and $helpers helpers" }}"
+    let shortens = agent.is_busy() && agent.doing == vitals.engines.SHORTENING
     match Queue.pressed(agent.id, vitals.core.now_ms()) {
-        .Now => http.Response.json(200, TurnStop { note: if agent.asks_step { "It reads your message after your answer to its question" } else { "It reads your message now, then goes on with its work" }, spares: SPARED_MS })
+        .Now => http.Response.json(200, TurnStop { note: if agent.asks_step { "It reads your message after your answer to its question" } else if shortens { "Your message goes first. The conversation stays as long as it is" } else { "It reads your message now, then goes on with its work" }, spares: SPARED_MS })
         .Reads => http.Response.json(200, TurnStop { note: "Your message is just being read. Ctrl+C again $all", spares: READS_MS })
         .Nothing => http.Response.json(200, TurnStop { note: "Your message has started. Ctrl+C again $all" })
         .Stops => {

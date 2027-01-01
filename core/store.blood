@@ -58,6 +58,11 @@ pub fn is_helper(home: str, id: str) -> bool needs { std.sys.Fs } {
     if read_agent("${agent_dir(home, id)}/agent.json") is .Some(a) { !a.parent.is_empty() } else { false }
 }
 
+/// Whether its conversation was shortened, in the same way.
+pub fn was_shortened(home: str, id: str) -> bool needs { std.sys.Fs } {
+    if read_agent("${agent_dir(home, id)}/agent.json") is .Some(a) { a.shortened } else { false }
+}
+
 pub fn append_event(home: str, e: Event) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open("${agent_dir(home, e.agent)}/events.jsonl", std.sys.OpenHow.Append)?
     defer std.sys.Fs.close_quiet(move fd)
@@ -117,14 +122,17 @@ pub fn lines_back(path: str, more: str -> bool) -> u64 needs { std.sys.Fs } fail
     let size = end
     // The start of a line whose beginning is in the piece before it.
     let cut = std.bytes.Bytes.new()
+    let piece = BLOCK
     while end > 0 {
-        let start = if end > BLOCK { end - BLOCK } else { 0 }
+        let start = if end > piece { end - piece } else { 0 }
         let block = std.bytes.Bytes.new()
         while block.len() < end - start {
             if std.sys.Fs.read_at(fd, start + block.len(), end - start - block.len(), mut block)? == 0 { break }
         }
         block.push_bytes(cut.view_of())
         let (head, tail) = split_first_line(block, start == 0)
+        // A long line is put together from few pieces, because each time all of it is copied.
+        piece = if tail.is_empty() { piece * 2 } else { BLOCK }
         cut = move head
         let whole = move tail
         let lines = take_lines(mut whole, 0)

@@ -77,9 +77,12 @@ One flat record. Empty fields are left out. Defined in `core/event.blood`, and t
 | `text` | the words of the person or the agent. For a tool call a short sentence, for search and notifications only |
 | `why` | reason, when the agent gave one |
 | `tool`, `detail` | real tool name and its input or output. This is what the chat shows |
+| `call` | ties a `result` to its `tool` |
+| `at` | on a `tool` that changes a file or runs a command: the top folder of the project where it does that, empty for its own folder, `?` when nobody can tell |
 | `ok` | `false` when the step failed |
 | `account`, `model` | who answered |
 | `tokens_in`, `tokens_out`, `tokens_cached`, `cost_micros` | usage. One micro is a millionth of a dollar |
+| `size`, `window` | how many tokens the conversation has now, and how many its model takes. 0 when nobody said |
 | `mode` | on what the person wrote: the mode they saw then. Its turn never allows more |
 
 The kinds, the runner protocol and the HTTP API are in [CONTRACTS.md](CONTRACTS.md).

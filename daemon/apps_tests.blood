@@ -1,0 +1,17 @@
+namespace vitals.daemon
+
+priv fn window(id: str, agents: Vec<str>, used: u64) -> (str, Window) { (id.clone(), Window { agents: agents.clone(), used }) }
+
+test "a click goes to the window that shows the chat, else to the one used last" {
+    let apps = [window("old", ["a"], 10), window("new", ["b", "c"], 30), window("mid", ["a"], 20), ("pane", Window { agents: ["d"], pane: true, used: 40 })].to_vec()
+    assert best_for(apps, "a") == ["mid", "old", "new"]
+    assert best_for(apps, "c") == ["new", "mid", "old"]
+    // A pane was opened for one chat and keeps it.
+    assert best_for(apps, "d") == ["pane", "new", "mid", "old"]
+    assert best_for(apps, "x") == ["new", "mid", "old"]
+    assert best_for([], "a").is_empty()
+}
+
+test "a name from outside is never the line of another app" {
+    assert line_of("9f") == "app:9f" && line_of("") == line_of("all\n") && line_of("") != "all"
+}

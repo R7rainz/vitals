@@ -25,7 +25,7 @@ priv fn says(a: App, name: str) -> Vec<str> { ["${w.label}|${w.value}" for w in 
 test "limits are those of the chat's account and model, and one that is nearly used up says until when" {
     let app = numbered(.None)
     assert says(app, "limits") == ["5h limit|64%", "week|91%", "opus|20%"]
-    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[1].more == "until ${when(90_000_000, app.now, app.zone)}" && app.widget("limits")[0].ink == Ink.Soft
+    assert app.widget("limits")[1].ink == Ink.Bad && app.widget("limits")[1].more == "until ${when(90_000_000, app.now, app.zone)}" && app.widget("limits")[0].ink == Ink.Warn && app.widget("limits")[2].ink == Ink.Good
     // Without a chat, those of the account the next one gets.
     app.agents[0].account = ""
     assert says(app, "limits") == ["5h limit|11%"]
@@ -35,9 +35,9 @@ priv fn foot_in(a: App, room: u64) -> str { std.text.join([w.row() for w in a.fo
 
 test "the login stands over its limits, and in a narrow last row it loses its end before the limits go" {
     let app = numbered(.None)
-    assert [w.row() for w in app.list_foot()] == ["one@example.com", "5h limit  64%", "week  91%  until ${when(90_000_000, app.now, app.zone)}"]
+    assert [w.row() for w in app.list_foot()] == ["one@example.com", "5h limit  ▄▄▄▁▁ 64%", "week  ▄▄▄▄▖ 91%  until ${when(90_000_000, app.now, app.zone)}"]
     // The last of them is level with the last row of the app.
-    for height in [24u16, 30, 43] { assert picture_of(mut app, 200, height).lines().any({ l => l.contains("week  91%") && l.contains("auto  ") }) }
+    for height in [24u16, 30, 43] { assert picture_of(mut app, 200, height).lines().any({ l => l.contains("week  ") && l.contains("91%") && l.contains("auto  ") }) }
     app.list_open = false
     app.settings.widgets = "account tokens"
     app.agents[0].tokens_in = 38_600
@@ -104,29 +104,82 @@ test "news about an address asks for the numbers at once, and for the list only 
 test "money that nobody is charged for never looks like a bill, and what is unknown is left out" {
     assert says(numbered(.None), "spend") == ["today, worth|~$$4.20"] && says(numbered(.Some(1_000_000)), "spend") == ["today|$$1.00"]
     let app = numbered(.None)
-    assert says(app, "computer") == ["computer|62%"] && says(app, "vitals") == ["Vitals|38 MB"] && says(app, "load") == ["agents use|1.5 GB"]
+    assert says(app, "computer") == ["whole computer|62%"] && says(app, "vitals") == ["Vitals|38 MB"] && says(app, "load") == ["agents use|1.5 GB"]
     app.numbers = .None
     for name in ["limits", "spend", "computer", "vitals", "load", "what"] { assert app.widget(name).is_empty() }
+}
+
+test "how full the conversation is turns red near the end, and without a known window it is only counted" {
+    let app = numbered(.None)
+    assert app.widget("context").is_empty()
+    app.agents[0].size = 124_000
+    assert says(app, "context") == ["context|124k"] && app.widget("context")[0].more.is_empty()
+    app.agents[0].window = 200_000
+    for (size, value, ink, more) in [(60_000u64, "30%", Ink.Good, "140k left"), (124_000, "62%", Ink.Warn, "76.0k left"), (169_000, "85%", Ink.Warn, "31.0k left"), (170_000, "85%", Ink.Bad, "/compact"), (200_000, "100%", Ink.Bad, "/compact")] {
+        app.agents[0].size = size
+        let w = app.widget("context")[0].clone()
+        assert w.value == value && w.ink == ink && w.more == more
+    }
+    // By default it stands under the list, and in the last row it stays the longest.
+    assert picture_of(mut app, 200, 43).contains("context   ▄▄▄▄▄ 100%  /compact")
+    app.list_open = false
+    app.write()
+    app.used = [Used { name: "model", n: 1 }]
+    for w in 80u16..120 { let p = picture_of(mut app, w, 43); assert p.contains("context  ") && p.contains("100%  /compact") }
+    // A new chat has no conversation yet.
+    app.new_chat()
+    assert app.widget("context").is_empty()
 }
 
 test "under the list stand two numbers by default, and with the list closed as many as fit in the last row" {
     let app = numbered(.None)
     let text = picture_of(mut app, 200, 43)
-    assert text.contains("5h limit  64%") && text.contains("week  91%  until ") && !text.contains("opus  20%")
+    assert text.contains("5h limit  ▄▄▄▁▁ 64%") && text.contains("91%  until ") && !text.contains("opus  20%")
     app.list_open = false
     // The keys come first, until the person has found the commands.
     app.write()
     assert !picture_of(mut app, 200, 43).contains("64%")
     app.used = [Used { name: "model", n: 1 }]
-    assert picture_of(mut app, 200, 43).contains("5h limit  64%   week  91%  until ")
+    let wide = picture_of(mut app, 200, 43)
+    assert wide.contains("5h limit  ▄▄▄▁▁ 64%   week  ▄▄▄▄▖") && wide.contains("91%  until ")
     // The last one stays the longest, and the branch keeps its place beside them.
     for w in 60u16..120 {
         let text = picture_of(mut app, w, 43)
-        assert !text.contains("64%") || text.contains("91%  until ")
-        assert w < 80 || text.contains("91%  until ") && text.contains("work")
+        assert !text.contains("64%") || text.contains("91%")
+        assert w < 80 || text.contains("64%") && text.contains("91%") && text.contains("work")
     }
     app.settings.widgets = "none"
     assert !picture_of(mut app, 200, 43).contains("91%")
+}
+
+test "a limit keeps its place in the last row before the words about the conversation, and bars stay while cells are blank" {
+    let app = numbered(.None)
+    app.list_open = false
+    app.write()
+    app.used = [Used { name: "model", n: 1 }]
+    app.agents[0].size = 124_000
+    app.agents[0].window = 200_000
+    for w in 116u16..130 { let p = picture_of(mut app, w, 43); assert p.contains("5h limit  ") && p.contains("64%") && p.contains("91%  until ") && p.contains("context  ") && p.contains("62%") }
+    // Where no cell is blank the bars go, then the words, and all numbers still stand there.
+    for room in 40u64..53 { assert foot_in(app, room) == "5h limit  64% | week  91% | context  62%" }
+    for room in 54u64..66 { let text = foot_in(app, room); assert text.contains("5h limit  64%") && text.contains("91%  until ") && text.contains("context  62%") }
+    let wide = picture_of(mut app, 200, 43)
+    assert wide.contains("5h limit  ▄▄▄▁▁ 64%") && wide.contains("context  ▄▄▄▁▁ 62%  76.0k left") && wide.contains("work")
+    // What to do about a full one is no mere number.
+    app.agents[0].size = 180_000
+    assert picture_of(mut app, 120, 43).contains("/compact")
+}
+
+test "a limit that is nearly used up keeps its bar under the list, below the others" {
+    let app = numbered(.None)
+    let w = app.numbers.clone() ?? return
+    app.agents[0].size = 124_000
+    app.agents[0].window = 200_000
+    for share in [0.85f64, 1.0] {
+        app.numbers = .Some(vitals.daemon.Widgets { limits: [vitals.daemon.Limits { windows: [used("five_hour", share, app.now / 1000 + 3600), used("seven_day", 0.5, 0)], ..w.limits[1].clone() }], ..w.clone() })
+        let text = picture_of(mut app, 200, 50)
+        assert text.contains("5h limit  ▄▄▄▄") && text.contains("%  until ") && text.contains("week      ▄▄▖▁▁ 50%") && text.contains("context   ▄▄▄▁▁ 62%  76.0k left")
+    }
 }
 
 test "/widgets switches numbers on and off, keeps the list open and the order" {
@@ -137,11 +190,11 @@ test "/widgets switches numbers on and off, keeps the list open and the order" {
     press(mut app, "/widgets ")
     let rows = app.offered()
     assert rows.len() == vitals.config.widgets().len() && [o.text.clone() for o in rows if o.now] == ["asks", "tokens"]
-    assert rows.any({ o => o.text == "computer" && o.about.starts_with("computer 62%   ") })
+    assert rows.any({ o => o.text == "computer" && o.about.starts_with("whole computer 62%   ") })
     press(mut app, "limits")
     enter(mut app)
     assert app.calls.contains(Call.SetConfig { line: "vitals.widgets = \"asks limits tokens\"" }) && app.settings.widgets == "asks limits tokens"
-    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5h limit  64%")
+    assert app.box.input.text() == "/widgets limits" && picture_of(mut app, 200, 43).contains("5h limit  ▄▄▄▁▁ 64%")
     enter(mut app)
     for name in ["asks", "tokens"] { app.switch_widget(name) }
     assert app.settings.widgets == "none" && app.widgets_on().is_empty() && !picture_of(mut app, 200, 43).contains("5h limit")

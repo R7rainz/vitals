@@ -14,6 +14,14 @@ test "a login counts as gone once it was removed or switched off" {
     }
 }
 
+test "a process may do more than is set by now only after a stricter mode, or when the project is trusted no longer" {
+    for (was, now, more) in [
+        ("auto  high true", "auto  high true", false), ("auto  high true", "plan  high true", true), ("auto  high true", "ask  high true", true), ("ask   false", "plan   false", true),
+        ("plan   false", "auto   false", false), ("plan   false", "ask   false", false), ("auto opus low true", "auto haiku high true", false),
+        ("auto   true", "auto   false", true), ("auto   false", "auto   true", false),
+    ] { assert may_more(was, now) == more }
+}
+
 /// A runner that has said `line` and works on.
 priv fn runner_that_said(line: str) -> Runner needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command("/bin/sh")
@@ -36,9 +44,72 @@ test "what a process had read when it was ended is known, also when the message 
             let line = std.json.encode(vitals.core.Event { kind: "read", call: "1" })
             let read: Vec<str> = []
             assert end_runner(runner_that_said(line)?, mut read).is_empty() && read == ["1"]
+            // What goes on in a new process has the limit of the old one, and that of the chat by now, whichever is stricter.
+            for (old, now, both) in [("ask", "auto", "ask"), ("auto", "ask", "ask"), ("ask", "plan", "plan"), ("plan", "auto", "plan")] {
+                let id = "$old$now"
+                vitals.core.Hub.add(vitals.core.Agent { id: id.clone(), name: "A", dir: "/tmp", mode: now.clone() })?
+                let job = go_on_anew(id, Runner { setup: "$old  high true", ..runner_that_said("")? }, "It ended")
+                assert vitals.core.stricter(now, job.mode) == both && vitals.core.Hub.find(id) is .Some(a) && a.turn_mode == both
+            }
             // The other one still stands there, so it leaves it and is shown as read.
             let none: Vec<str> = []
             assert end_runner(runner_that_said(line.replace("\"1\"", "\"2\""))?, mut none).is_empty() && none.is_empty() && !Queue.has_mail("a")
+        }
+    }
+}
+
+test "what a process that rests has confirmed counts however late it is read, and one that has gone on by itself is ended" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            vitals.core.Hub.add(vitals.core.Agent { id: "a", name: "A", dir: "/tmp", mode: "plan" })?
+            for (setup, kind, held, ended) in [("auto   false", "held", true, false), ("auto   false", "session", true, true), ("plan   false", "session", false, false)] {
+                let r = Runner { setup: setup.clone(), held_at: if held { 1 } else { 0 }, ..runner_that_said(std.json.encode(vitals.core.Event { kind: kind.clone() }))? }
+                while r.lines.is_empty() && r.read_more(POLL_NS) {}
+                Queue.rests("a", setup)
+                r.settle()
+                assert (r.holds, r.ended, Queue.doubts()) == (held, ended, false)
+                // What it began with is still there for whoever goes on with it.
+                assert r.lines.is_empty() == (kind == "held")
+                assert end_runner(move r, mut []).is_empty()
+            }
+            Queue.leaves("a")
+            assert Queue.rested().is_empty()
+        }
+    }
+}
+
+test "a process has gone on by itself from its first step until it answers again" {
+    for (kinds, gone) in [("behind usage", false), ("behind session usage", true), ("session say done", false), ("session done tool", true)] {
+        assert has_gone_on([std.json.encode(vitals.core.Event { kind: k.clone() }) for k in kinds.split(" ")]) == gone
+    }
+    assert !has_gone_on(["?"])
+}
+
+test "a repair looks at the login and the mode of now, and not at those its turn began with" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            std.sys.Fs.write("${tmp.path()}/accounts.json", std.bytes.of_str(r#"[{"id":"main","kind":"claude"}]"#))?
+            let a = vitals.core.Agent { id: "a", name: "A", dir: tmp.path().clone() }
+            vitals.core.Hub.add(a)?
+            let r = Runner { setup: runs_as(a), ..runner_that_said("")? }
+            let held = Vec.new_linear<Runner>()
+            held.push_linear(move r)
+            Queue.rests("a", runs_as(a))
+            // The login of its conversation is known only since this turn began, and the one it moves to may be gone by now.
+            for (login, gone) in [("spare", true), ("main", false)] {
+                publish(vitals.core.Event { kind: "session", agent: "a", detail: "s1", account: login.clone() })
+                take_mode(mut a)
+                assert a.mode == "auto" && is_outdated(a, runs_as(a), held) == gone
+            }
+            // `set_up` raises the doubt only after this, so the process was not told to hold yet.
+            publish(vitals.core.Event { kind: "setup", agent: "a", detail: std.json.encode(vitals.core.Setup { name: "A", model: "", effort: "", mode: "ask" }) })
+            take_mode(mut a)
+            assert a.mode == "ask" && is_outdated(a, runs_as(a), held) && held.view_linear().all({ r => r.held_at == 0 })
+            std.Vec.drain_with(move held, { move r => let _ = end_runner(move r, mut []) })
         }
     }
 }

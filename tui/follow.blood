@@ -1,0 +1,95 @@
+/// An open window becomes the new version by itself. An update that another window or a terminal made starts the background part again, so
+/// each time that comes back the window looks whether its own program is another file now. Decides when nothing would be lost. Looking at
+/// the file is in client.blood, and becoming it in cli/update.blood.
+namespace vitals.tui
+
+/// Without a key for so long. One that is pressed while the programs change places would be lost.
+const STILL_FOR: u64 = 3000
+/// Between two looks, and how many that fail are enough: a file that is being copied is no program for a moment.
+const LOOK_AGAIN: u64 = 4000
+const LOOKS: u64 = 3
+/// Something may be open for so long before a line says that another one is there. It may be an older one that the person went back to.
+const OPEN_LONG: u64 = 60_000
+
+/// Tells a program that it goes on for one with the same process id, so nobody who inherits it takes it for theirs.
+pub const FOLLOWS: str = "VITALS_FOLLOWS"
+
+/// What the new program goes on with: the chat, and whether the person used this pane, so it stays when its helper is done.
+pub struct Again { pub id: str, pub keeps: bool }
+
+pub struct Follow {
+    /// The program of this window when it started, see `vitals.core.mark_of`. Empty for one that never follows.
+    pub was: str = ""
+    /// When the background part came back. 0 once there is nothing to do.
+    pub since: u64 = 0
+    /// Another program lies there, and it starts.
+    pub there: bool = false
+    pub looks: bool = false
+    pub looked_at: u64 = 0
+    pub failed: u64 = 0
+    pub told: bool = false
+}
+
+/// The background part is back after it was away.
+fn App.came_back(mut a: App) { if !a.follow.was.is_empty() { a.follow = Follow { was: a.follow.was.clone(), since: a.now, looks: a.follow.looks } } }
+
+/// Whether this window goes on as the new version soon, so nobody has to be told to do it.
+fn App.is_following(a: App) -> bool { a.follow.since > 0 }
+
+/// Whether nothing would be lost now: what is typed lies on the disk, nothing is on its way, and nothing is open that would be gone.
+fn App.can_change(a: App) -> bool {
+    let is_sent = a.outbox.is_empty() && a.wishes.is_empty() && a.to_terminal is .None && a.updating.installs.is_empty() && a.updating.waits.is_empty()
+    let is_saved = a.unsaved.is_empty() && !a.save_failed && !(a.fresh && a.setup != Fresh {})
+    let is_plain = a.form is .None && a.picker is .None && a.confirm is .None && a.typing is .None && a.accounts is .None && a.page is .None && !a.has_layer()
+    let is_chat = !a.overview && !a.split && !a.is_lit() && a.selected is .None && a.press is .None && a.abroad.hunt is .None && a.reader.here() is .None
+    a.link is .Online && !a.opening && !a.beside.busy && is_sent && is_saved && is_plain && is_chat && vitals.core.has_passed(a.typed_at, a.now, STILL_FOR)
+}
+
+/// Runs before every frame.
+fn App.tend_program(mut a: App) {
+    if !a.is_following() || a.follow.looks || !(a.link is .Online) { return }
+    if a.follow.there && !a.can_change() {
+        if !a.follow.told && a.note.is_empty() && vitals.core.has_passed(a.follow.since, a.now, OPEN_LONG) {
+            a.follow.told = true
+            a.say("Another Vitals is ready. Go to the end of a chat to open it", false)
+        }
+        return
+    }
+    if !vitals.core.has_passed(a.follow.looked_at, a.now, LOOK_AGAIN) { return }
+    a.follow.looks = true
+    a.follow.looked_at = a.now
+    a.calls.push(.LookAtProgram { was: a.follow.was.clone() })
+}
+
+/// The answer: which version lies there now, or nothing while it is still the program of this window. It was tried a moment ago, so this is
+/// when to change.
+fn App.program_is(mut a: App, version: str) {
+    a.follow.looks = false
+    if version.is_empty() {
+        a.follow.since = 0
+        return
+    }
+    a.follow.there = true
+    a.follow.failed = 0
+    if !a.is_following() || !a.can_change() { return }
+    a.reopen = true
+    a.leaving = true
+}
+
+/// It is gone, or does not start.
+fn App.program_fails(mut a: App) {
+    a.follow.looks = false
+    a.follow.there = false
+    a.follow.failed += 1
+    if a.follow.failed < LOOKS || !a.is_following() { return }
+    // The next time the background part comes back it looks again.
+    a.follow.since = 0
+    a.say("The new Vitals does not start. This window goes on with the old one", true)
+}
+
+/// A window that goes on for another one opens no panes for the helpers it finds at work: they had theirs, or the person closed it.
+fn App.keep_panes_as_they_are(mut a: App) {
+    if !a.beside.follows { return }
+    a.beside.follows = false
+    for x in a.agents { if !x.parent.is_empty() { a.beside.had.insert(x.id.clone(), x.turns) } }
+}

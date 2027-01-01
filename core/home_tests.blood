@@ -14,3 +14,12 @@ test "a wait ends after its time, and at once when the clock was set back" {
     assert !has_passed(1000, 1699, 700) && has_passed(1000, 1700, 700)
     assert !has_passed(1000, 999, 700) && has_passed(3000, 1999, 700)
 }
+
+test "what a test would have shown is noted line by line" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        for line in ["one", "two"] { note_silenced(tmp.path(), line) }
+        assert std.sys.Fs.read_text("${tmp.path()}/silenced")? == "one\ntwo\n"
+    }
+}

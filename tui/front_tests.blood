@@ -1,0 +1,84 @@
+namespace vitals.tui
+
+/// What the window told the daemon since the last look.
+priv fn told_of(mut a: App) -> Vec<vitals.daemon.Window> {
+    a.tell_where()
+    let out: Vec<vitals.daemon.Window> = []
+    for c in a.calls { if c is .Here { app, body } && app == "9f" { out.push(std.json.decode<vitals.daemon.Window>(body) ?? vitals.daemon.Window {}) } }
+    a.calls.clear()
+    out
+}
+
+priv fn window_app() -> App {
+    let app = ready(80)
+    app.me = "9f"
+    app.go("a")
+    app.write()
+    app.calls.clear()
+    app
+}
+
+priv fn some_key() -> terminal.Event { .Key { code: 'x', mods: 0, kind: terminal.KEY_PRESS } }
+
+priv fn mouse_event(kind: u8) -> terminal.Event { .Mouse { kind, button: 0, mods: 0, col: 1, row: 1 } }
+
+test "a window says what it shows once, and again when that or the person moves" {
+    let app = window_app()
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["a"] }] && told_of(mut app).is_empty()
+    app.now = 20_000
+    app.note_person(.Focus { gained: true })
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["a"], front: true }]
+    app.note_person(some_key())
+    app.go("c")
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], front: true, used: 20_000 }]
+    // That it is still used is told now and then.
+    app.now = 25_000
+    app.note_person(mouse_event(terminal.MOUSE_MOVE))
+    assert told_of(mut app).is_empty()
+    app.now = 31_000
+    app.note_person(mouse_event(terminal.MOUSE_MOVE))
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], front: true, used: 31_000 }]
+    // The mouse passes over it on the way to another window.
+    app.note_person(.Focus { gained: false })
+    app.now = 90_000
+    app.note_person(mouse_event(terminal.MOUSE_MOVE))
+    assert told_of(mut app) == [vitals.daemon.Window { agents: ["c"], used: 31_000 }]
+    // A daemon that was away has to hear it again.
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    assert told_of(mut app).is_empty()
+}
+
+test "a chat behind another page is not in sight" {
+    let app = window_app()
+    app.page = .Some(0)
+    assert app.in_sight().is_empty()
+    app.page = .None
+    app.new_chat()
+    assert app.in_sight().is_empty()
+}
+
+test "only a terminal that tells when the person leaves makes a window one they look at" {
+    let app = window_app()
+    app.note_person(some_key())
+    assert !app.front
+    app.note_person(.Mode { mode: 1004, value: 0 })
+    app.note_person(some_key())
+    assert !app.front
+    app.note_person(.Mode { mode: 1004, value: 1 })
+    assert !app.front
+    app.note_person(some_key())
+    assert app.front
+}
+
+test "after a click on a notification one window opens the chat and comes to the front" {
+    let app = window_app()
+    app.page = .Some(0)
+    app.menu = true
+    let _ = app.on_msg(frame("front", "c"))
+    assert app.cursor == "c" && app.is_writing() && !app.menu && app.in_sight() == ["c"]
+    assert [c.clone() for c in app.calls if c is .Raise] == [Call.Raise]
+    app.calls.clear()
+    // A daemon of an older version tells every window, so none of them comes forward.
+    let _ = app.on_msg(frame("show", "a"))
+    assert app.cursor == "a" && !app.calls.contains(Call.Raise)
+}

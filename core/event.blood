@@ -22,6 +22,10 @@ pub struct Event {
     /// Ties a `result` to its `tool`, since steps can overlap.
     @std.Json(omit_empty: true)
     pub call: str = ""
+    /// On a `tool` that changes a file or runs a command: the top folder of the Git project where it does that, or the agent's own folder when it
+    /// names that one. Empty for a command that runs there without naming it. `?` when nobody can tell. See engines/place.blood.
+    @std.Json(omit_empty: true)
+    pub at: str = ""
     pub ok: bool = true
     @std.Json(omit_empty: true)
     pub account: str = ""
@@ -34,6 +38,10 @@ pub struct Event {
     pub tokens_out: u64 = 0
     pub tokens_cached: u64 = 0
     pub cost_micros: u64 = 0
+    /// How many tokens the conversation has now: those of the newest request with its answer, never the sum of a turn. On `usage`, on the
+    /// `phase` before the next request, and on what says that it was shortened. `window` is how many the model takes. 0 when nobody said.
+    pub size: u64 = 0
+    pub window: u64 = 0
 }
 
 /// An event with only a kind and a sentence, the common case.
@@ -88,6 +96,13 @@ pub const REFUSED: str = "refused"
 /// ended and nothing followed from it.
 pub const ANSWERED: str = "answered"
 pub const OVER: str = "over"
+
+/// The `why` of what says that the engine works from a summary of the conversation from here on: the `done` after `/compact`, or a `note` when
+/// it did that by itself. Also the `detail` of whatever ends a `/compact`: it had no request, so what the turn before it left is as it was.
+pub const SHORTENED: str = "shortened"
+
+/// The `why` of a `note`: the conversation is shortened when the turn that runs is over.
+pub const WILL_SHORTEN: str = "will_shorten"
 
 /// The `why` of a `stopped` that only made room for the next message of the person. What others sent stays then.
 pub const NEXT: str = "next"

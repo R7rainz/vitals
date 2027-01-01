@@ -29,6 +29,7 @@ def alive(pids):
 class Daemon(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="vitals-test-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         with open(f"{self.home}/vitals.lua", "w") as f:  # no banners during tests
             f.write("vitals.notify.need = false\nvitals.notify.failed = false\nvitals.notify.done = false\n")
         with open(f"{self.home}/accounts.json", "w") as f:
@@ -412,6 +413,20 @@ esac
         for part in ("Test answer", "failed: The test asked for a failure", "slow step"):
             self.assertIn(part, report[0]["text"])
 
+    def test_a_quick_helper_does_not_wait_for_a_slow_one_of_another_turn(self):
+        lead = self.wait(self.new("step"), "idle")["id"]
+        slow = self.helper(lead, "slow slow slow slow slow slow")
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.until(lambda: self.agent(lead)["turns"] == 2)
+        quick = self.helper(lead, "step")
+        self.until(lambda: self.agent(lead)["turns"] == 3)
+        self.assertEqual(self.agent(slow)["state"], "working")
+        self.until(lambda: self.agent(lead)["turns"] == 4)
+        self.wait(lead, "idle")
+        first, second = [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+        self.assertTrue(quick in first and slow not in first and "Not done yet, and you are woken again for it: slow." in first, first)
+        self.assertTrue(slow in second and quick not in second and "Not done yet" not in second, second)
+
     def test_a_lead_hears_of_the_good_helper_when_the_other_is_deleted(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         helper = lambda prompt: self.call("POST", "/api/agents", {"name": prompt, "dir": "/tmp", "prompt": prompt, "parent": lead})[1]["id"]
@@ -442,7 +457,9 @@ esac
     def test_a_helper_waits_for_others_and_gets_their_results(self):
         lead = self.wait(self.new("step"), "idle")["id"]
         one, two = self.helper(lead, "slow step"), self.helper(lead, "step step")
-        last = self.helper(lead, "edit", after=[one, two], dir=tempfile.mkdtemp())
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+        last = self.helper(lead, "edit", after=[one, two], dir=other)
         chained = self.helper(lead, "step", after=[last])
         a = self.agent(last)
         self.assertEqual((a["state"], a["doing"], a["after"], a["turns"]), ("queued", "Waits for slow and step", [one, two], 0))
@@ -575,6 +592,7 @@ esac
 
     def test_an_agent_with_its_own_copy_works_on_a_branch(self):
         repo = tempfile.mkdtemp(prefix="vitals-repo-")
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
         os.mkdir(f"{repo}/sub")
         open(f"{repo}/sub/f", "w").close()
@@ -627,6 +645,7 @@ esac
     def project(self):
         """A Git project with one commit, a staged change, an ignored file and an untracked one."""
         repo = os.path.realpath(tempfile.mkdtemp(prefix="vitals-repo-"))
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         git = lambda *args: subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", *args],
                                            check=True, capture_output=True, text=True).stdout
         for name, text in {"work.txt": "one\n", ".gitignore": "secret\n", "secret": "s", "staged": "a\n"}.items():
@@ -882,8 +901,13 @@ esac
         helper = lambda **more: self.call("POST", "/api/agents", {"name": "h", "dir": "/tmp", "prompt": "step", "parent": lead, **more})
         first = helper()[1]["id"]
         self.wait(first, "idle")
+        busy = helper(name="painter", prompt="slow slow slow slow slow slow")[1]["id"]
+        self.wait(busy, "working")
+        notes = lambda: [e["text"] for e in self.events(lead, "note") if "at work" in e["text"]]
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "plan"})[1]["mode"], "plan")
         self.assertEqual(self.events(lead, "setup")[-1]["text"], "From its next turn on it reads and shows you a plan, and changes nothing")
+        # Only of the one that can still do more. The other is at rest.
+        self.assertEqual((notes(), mode(busy), self.agent(busy)["turn_mode"]), (["Still at work as before, until their turn ends: painter (auto)"], "plan", "auto"))
         self.assertEqual((mode(first), helper()[1]["mode"]), ("plan", "plan"))
         self.assertEqual((helper(mode="auto")[0], self.call("POST", f"/api/agents/{lead}", {"mode": "yolo"})[0]), (403, 400))
         # Another change leaves it as it is.
@@ -891,6 +915,7 @@ esac
         # The setting is for new chats only.
         self.assertEqual(self.call("POST", "/api/config", {"line": 'vitals.mode = "plan"'})[1]["mode"], "plan")
         self.assertEqual(self.call("POST", f"/api/agents/{lead}", {"mode": "auto"})[1]["mode"], "auto")
+        self.assertEqual(len(notes()), 1)
         fresh = self.new("step")
         self.assertEqual((mode(fresh), mode(lead), mode(first)), ("plan", "auto", "auto"))
 
@@ -906,7 +931,7 @@ args, told = sys.argv[1:], json.loads(sys.stdin.readline())["message"]["content"
 # What the person wrote while the agent worked comes with words around it, which only one test is about.
 # What they ran before it stands behind it, with such words of its own.
 def bare(text):
-    while text.startswith("[Vitals: "): text = text.split("]\\n\\n", 1)[1]
+    while text.startswith("[Vitals: "): text = text.partition("]\\n\\n")[2]
     return text
 prompt = bare(told)
 print(json.dumps({{"type": "system", "subtype": "init", "session_id": "11111111-2222-4333-8444-555555555555"}}))
@@ -1287,21 +1312,26 @@ def answer(text):
     say(type="assistant", message={"content": [{"type": "text", "text": text}]})
     say(type="result", is_error=False, result=text, usage={"input_tokens": 10, "output_tokens": 5})
 def behind(*names): say(type="system", subtype="background_tasks_changed", tasks=[{"task_id": n, "description": n, "start_time": i + 1} for i, n in enumerate(names)])
+left = []  # those that run on when the first one ends
 def stay():
     threading.Thread(target=listen, daemon=True).start()
-    command = subprocess.Popen(["sleep", "600"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    # Like the real one: each command leads a group of its own and ends without it, a tool server does neither.
+    run = lambda *what, **more: subprocess.Popen(what, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **more)
+    command = run("/bin/sh", "-c", f"until [ -e {folder}-ends ] || [ -e {folder}-ends-quietly ]; do sleep 0.02; done", start_new_session=True)
+    others = [run("sleep", "600", start_new_session=True) for _ in left]
+    server = run("sleep", "600")
     open(folder + "-command", "w").write(str(command.pid))
-    behind("Watch the CI run")
+    open(folder + "-others", "w").write(" ".join(str(x.pid) for x in [server, *others]))
+    behind("Watch the CI run", *left)
     answer("The answer to " + prompt)
     closed = False
     while command or not closed:
-        if command and (os.path.exists(folder + "-ends") or os.path.exists(folder + "-ends-quietly")):
-            command.kill(), command.wait()
+        if command and command.poll() is not None:
             command = None
-            behind()
-            if os.path.exists(folder + "-ends"):
-                say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
-                begin(), answer("It is green")
+            goes_on = os.path.exists(folder + "-ends")
+            if goes_on: say(type="system", subtype="task_notification", summary='Background command "Watch the CI run" completed (exit code 0)')
+            behind(*left)
+            if goes_on: begin(), answer("It is green")
         try: note = came.get(timeout=0.02)
         except queue.Empty: continue
         closed = note is None
@@ -1362,6 +1392,444 @@ def stay():
         self.assertEqual(self.call("POST", f"/api/agents/{chat}/undo", {"seq": self.events(chat, "changed")[0]["seq"], "sure": True})[0], 200)
         self.assertTrue(self.until(lambda: not os.path.exists(f"{repo}/written.txt")))
 
+    def test_a_lead_hears_of_a_helper_that_left_a_command_running(self):
+        """Such as a server, which may never end. The answer counts once, and what the helper says after the command counts once more."""
+        self.claude_that(self.BEHIND + 'if prompt == "serve": stay()\n')
+        lead = self.wait(self.new("go"), "idle")["id"]
+        helper = self.helper(lead, "serve")
+        last = self.helper(lead, "then this", after=[helper])
+        reports = lambda: [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+        self.assertTrue(self.until(lambda: len(reports()) == 1, seconds=10))
+        self.assertEqual((self.agent(helper)["state"], self.agent(helper)["answered"], self.agent(last)["state"]), ("working", True, "idle"))
+        for part in ("The answer to serve", "finished, and left a command running: Watch the CI run", last): self.assertIn(part, reports()[0])
+        self.wait(lead, "idle")
+        # Another piece of work of the lead does not wait for that command either, and it says nothing twice.
+        other = self.helper(lead, "more")
+        self.assertTrue(self.until(lambda: len(reports()) == 2))
+        self.assertTrue(other in reports()[1] and helper not in reports()[1] and "Not done yet" not in reports()[1], reports()[1])
+        self.wait(lead, "idle")
+        self.put("cfg-ends", "yes")
+        self.assertTrue(self.until(lambda: len(reports()) == 3, seconds=10))
+        self.assertTrue("It is green" in reports()[2] and "left a command" not in reports()[2], reports()[2])
+        self.put("cfg-ends", "")
+        # One that ends without a word of the helper is no news.
+        quiet = self.helper(lead, "serve")
+        self.assertTrue(self.until(lambda: len(reports()) == 4, seconds=10))
+        self.put("cfg-ends-quietly", "yes")
+        # Vitals listens 10 seconds for a word, see MAX_SILENT in engines/claude_run.blood.
+        self.wait(quiet, "idle", seconds=20)
+        time.sleep(0.5)
+        self.assertEqual((len(reports()), self.agent(lead)["turns"]), (4, 5))
+
+    # Each piece of work has an answer of its own here, so a test can count them. Baking ends when the test says so.
+    PIECES = BEHIND + """
+prompt = prompt.splitlines()[-1]  # without the results that a helper gets which waited for them
+if prompt.startswith("serve"): stay()
+if prompt.startswith("bake"): until("baked")
+say(type="assistant", message={"content": [{"type": "text", "text": "The answer to " + prompt}]})
+"""
+
+    def reports(self, lead):
+        return [e["text"] for e in self.events(lead, "user") if e["why"] == "helpers"]
+
+    def told(self, lead, *pieces):
+        """How often the lead was told the answer to each of these."""
+        self.wait(lead, "idle"), time.sleep(0.5), self.wait(lead, "idle")
+        text = "\n".join(self.reports(lead)) + "\n"
+        return [text.count(f"The answer to {p}\n") for p in pieces]
+
+    def test_a_result_reaches_the_lead_also_when_the_helper_got_other_work_before(self):
+        """From the person, whose own talk with it is not for the lead, or from the lead itself, now or in a later turn."""
+        self.claude_that(self.PIECES)
+        for who, later in (("the person", False), ("its lead", False), ("its lead", True)):
+            lead = self.wait(self.new("go"), "idle")["id"]
+            quick, slow = self.helper(lead, "mix"), self.helper(lead, "bake")
+            last = self.helper(lead, "ice", after=[quick, slow])
+            self.wait(quick, "idle")
+            if later:
+                self.call("POST", f"/api/agents/{lead}/prompt", {"text": "go"})
+                self.until(lambda: self.agent(lead)["turns"] == 2), self.wait(lead, "idle")
+            self.assertEqual(self.reports(lead), [])
+            self.call("POST", f"/api/agents/{quick}/prompt", {"text": "taste", "from": "" if who == "the person" else lead})
+            self.until(lambda: self.agent(quick)["turns"] == 2), self.wait(quick, "idle")
+            self.put("cfg-baked", "yes")
+            self.assertTrue(self.until(lambda: any(last in r for r in self.reports(lead)), seconds=10))
+            self.assertEqual(self.told(lead, "mix", "taste", "bake", "ice"), [1, 0 if who == "the person" else 1, 1, 1], (who, later, self.reports(lead)))
+            # So does a helper that waited for it: what its lead has not heard yet, or else the newest answer.
+            given = self.events(last, "user")[0]["text"]
+            self.assertEqual(["The answer to " + p in given for p in ("mix", "taste", "bake")], [not later, who != "the person", True], given)
+            self.put("cfg-baked", "")
+
+    def test_a_lead_hears_what_became_of_a_word_that_its_helper_read_while_it_worked_for_the_person(self):
+        """And only that: not what the person was told, nor an answer that it has heard before."""
+        self.claude_that(self.HEARS + """
+def ends(**how): print(json.dumps({"type": "result", "is_error": False, "result": "ok", **how}), flush=True), p.kill(), sys.exit(0)
+def writes(text): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}), flush=True)
+breaks = lambda: ends(is_error=True, result="Something broke")
+if prompt == "taste": hear()
+if prompt == "talk": writes("For the person"), hear(), ends()
+if prompt == "trip": hear(), breaks()
+if prompt == "spill": hear(), writes("The answer to spill"), breaks()
+""" + self.PIECES)
+        lead, broke, silent = self.wait(self.new("go"), "idle")["id"], "failed: Something broke", "(no written answer)"
+        for prompt, end, answer in (("taste", "finished", "The answer to taste"), ("talk", "finished", silent), ("trip", broke, silent), ("spill", broke, "The answer to spill")):
+            heard = len(self.reports(lead))
+            helper = self.helper(lead, "mix")
+            self.assertTrue(self.until(lambda: len(self.reports(lead)) == heard + 1, seconds=10))
+            self.wait(lead, "idle")
+            self.call("POST", f"/api/agents/{helper}/prompt", {"text": prompt})
+            self.wait(helper, "working")
+            if prompt == "talk": self.assertTrue(self.until(lambda: any(e["text"] == "For the person" for e in self.events(helper, "say"))))
+            self.call("POST", f"/api/agents/{helper}/prompt", {"text": "More salt", "from": lead})
+            self.assertTrue(self.until(lambda: len(self.reports(lead)) == heard + 2, seconds=10), f"the lead was not told of {prompt}")
+            self.assertEqual([(e["text"], e["why"]) for e in self.events(helper, "read")], [("More salt", lead)])
+            self.assertEqual(self.reports(lead)[-1].partition(f"## mix ({helper}): ")[2], f"{end}\n{answer}", prompt)
+            self.wait(lead, "idle"), time.sleep(0.3)
+            self.assertEqual(len(self.reports(lead)), heard + 2, prompt)
+
+    def test_a_lead_that_was_stopped_hears_of_its_helpers_when_the_person_writes_again(self):
+        self.claude_that(self.PIECES)
+        lead = self.wait(self.new("go"), "idle")["id"]
+        quick, slow = self.helper(lead, "mix"), self.helper(lead, "bake")
+        self.wait(quick, "idle"), self.wait(slow, "working")
+        self.call("POST", f"/api/agents/{lead}/stop")
+        self.wait(slow, "stopped"), self.wait(lead, "stopped")
+        time.sleep(0.5)
+        self.assertEqual((self.agent(lead)["state"], self.agent(lead)["turns"]), ("stopped", 1))  # only the person starts it
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "go"})
+        self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+        self.assertEqual((self.told(lead, "mix"), len(self.reports(lead))), ([1], 1))
+        self.assertIn(f"({slow}): was stopped", self.reports(lead)[0])
+
+    def stays_stopped_after(self, path, body):
+        """A stopped lead with results that it has not heard. What the person does to its chat is no turn, so it says nothing yet."""
+        self.claude_that(self.PIECES + 'if prompt == "paint": open("work.txt", "a").write("line\\n")\n')
+        repo, _ = self.project()
+        lead = self.in_project(repo, "paint")
+        self.wait(lead, "idle")
+        quick, slow = self.helper(lead, "mix"), self.helper(lead, "bake")
+        self.wait(quick, "idle"), self.wait(slow, "working")
+        self.call("POST", f"/api/agents/{lead}/stop")
+        self.wait(slow, "stopped"), self.wait(lead, "stopped")
+        status, answer = self.call("POST", f"/api/agents/{lead}/{path}", body(lead))
+        self.assertEqual(status, 200, answer)
+        self.until(lambda: self.agent(lead)["state"] not in ("working", "queued", "stopped"), seconds=10)
+        time.sleep(1)
+        self.assertEqual((self.agent(lead)["turns"], self.reports(lead)), (1, []), self.agent(lead)["doing"])
+        # It is still owed, and comes with the next word of the person.
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "go"})
+        self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+        self.assertEqual((self.told(lead, "mix"), len(self.reports(lead))), ([1], 1))
+        self.assertIn(f"({slow}): was stopped", self.reports(lead)[0])
+
+    def test_an_undo_does_not_start_a_stopped_lead(self):
+        self.stays_stopped_after("undo", lambda lead: {"seq": self.events(lead, "changed")[0]["seq"], "sure": True})
+
+    def test_a_compact_does_not_start_a_stopped_lead(self):
+        self.stays_stopped_after("compact", lambda lead: {"wish": ""})
+
+    def test_a_helper_whose_server_was_stopped_has_done_its_work_all_the_same(self):
+        self.claude_that(self.PIECES)
+        for by_lead in (False, True):
+            lead = self.wait(self.new("go"), "idle")["id"]
+            server, slow = self.helper(lead, "serve"), self.helper(lead, "bake")
+            self.assertTrue(self.until(lambda: self.agent(server)["answered"]))
+            last = self.helper(lead, "taste", after=[server, slow])
+            self.call("POST", f"/api/agents/{server}/stop{f'?by={lead}' if by_lead else ''}")
+            self.wait(server, "stopped")
+            self.assertEqual(self.agent(last)["state"], "queued")
+            self.put("cfg-baked", "yes")
+            self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+            self.assertEqual((self.agent(last)["state"], self.told(lead, "serve", "bake", "taste")), ("idle", [1, 1, 1]), self.agent(last)["doing"])
+            self.assertIn(f"({server}): finished, and the command it had left running was stopped\n", self.reports(lead)[0])
+            # One that is asked for only now starts too.
+            later = self.helper(lead, "ice", after=[server])
+            self.assertEqual((self.wait(later, "idle", "stopped")["state"], self.told(lead, "serve", "ice")), ("idle", [1, 1]))
+            self.put("cfg-baked", "")
+
+    def test_a_chat_that_may_do_less_by_now_never_goes_on_in_its_old_process(self):
+        """The command runs on after the switch. When it ends the agent goes on by itself, and this one does its next step in the same moment."""
+        runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """open("late.txt", "w").close(), begin(), answer("It is green")""") + """
+seen["told"] = told
+if prompt == "hold": sys.stdout.flush(), until("never")
+if prompt == "two": left.append("Serve the page")
+if prompt == "later": until("answers")
+if prompt in ("one", "two", "later"): stay()
+""")
+        # Somebody else has the only slot, for hours. This work had its place already, so it does not wait for that.
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.slots = 1\n")
+        self.again(f"{self.home}/fake-claude")
+        lead = self.new("lead")
+        self.wait(lead, "idle")
+        self.helper(lead, "hold")
+        self.assertTrue(self.until(lambda: len(self.starts()) == 2))
+        for setup, prompt in (({"mode": "plan"}, "one"), ({"mode": "ask"}, "two"), ({"effort": "low"}, "one")):
+            with self.subTest(setup):
+                repo, _ = self.project()
+                chat = self.in_project(repo, prompt)
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                pid, command = self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
+                server, *others = self.read(f"{self.home}/cfg-others").split()
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}", setup)[0], 200)
+                # It is gone with its tools when the switch is told as done, and not a moment later. What it started is not.
+                less = "mode" in setup
+                self.assertEqual((self.lives(pid), self.lives(server)), (not less, not less))
+                time.sleep(0.5)
+                self.assertEqual((self.agent(chat)["answered"], self.agent(chat)["behind"], [self.lives(x) for x in [command, *others]]), (True, 2 if prompt == "two" else 1, [True] * (1 + len(others))))
+                before = len(runs())
+                self.put("cfg-ends", "yes")
+                a = self.wait(chat, "idle", seconds=10)
+                self.put("cfg-ends", "")
+                ended = "The command in the background ended: Watch the CI run" if less else 'Background command "Watch the CI run" completed (exit code 0)'
+                self.assertEqual((a["turns"], a["behind"], [e["text"] for e in self.events(chat, "woke")]), (1, 0, [ended]))
+                if not less:
+                    self.assertEqual((os.path.exists(f"{repo}/late.txt"), len(runs())), (True, before))
+                    continue
+                self.assertEqual((os.path.exists(f"{repo}/late.txt"), self.lives(pid), len(runs())), (False, False, before + 1))
+                self.assertEqual(runs()[-1]["mode"], {"plan": "plan", "ask": "manual"}[setup["mode"]])
+                self.assertTrue(runs()[-1]["told"].startswith(f"[Vitals: this is not from the person. {ended}. You had started that") and "you may do less here" in runs()[-1]["told"], runs()[-1]["told"])
+                self.assertEqual([e["text"] for e in self.events(chat, "note")], ["What you set for this chat ended the command in the background: Serve the page"] if prompt == "two" else [])
+                self.assertFalse(any(self.lives(x) for x in others))
+        # Set while the turn ran, so it counts from the answer on. Then it is taken back, and the old process is gone all the same.
+        repo, _ = self.project()
+        chat, starts = self.in_project(repo, "later"), len(self.starts())
+        self.assertTrue(self.until(lambda: len(self.starts()) == starts + 1))
+        pid = self.starts()[-1][0]
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "plan"})[0], 200)
+        self.assertTrue(self.lives(pid))
+        self.put("cfg-answers", "yes")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        self.assertTrue(self.until(lambda: not self.lives(pid), seconds=5))
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "auto"})[0], 200)
+        self.put("cfg-ends", "yes")
+        self.wait(chat, "idle", seconds=10)
+        self.put("cfg-ends", "")
+        self.assertEqual((os.path.exists(f"{repo}/late.txt"), runs()[-1]["mode"], "you may do less here" in runs()[-1]["told"]), (False, "auto", False))
+
+    def test_a_process_that_does_not_confirm_is_ended_with_its_command(self):
+        self.claude_that(self.BEHIND + """
+open(folder + "-runner", "w").write(str(os.getppid()))
+stay()
+""")
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        pids = [self.starts()[-1][0], *(self.read(f"{self.home}/cfg-{name}") for name in ("command", "runner", "others"))]
+        os.kill(int(pids[2]), signal.SIGSTOP)
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "ask"})[0], 200)
+        # Vitals may still have to take note that its runner has ended. That one does nothing any more.
+        self.assertIn(subprocess.run(["ps", "-o", "stat=", "-p", pids.pop(2)], capture_output=True, text=True).stdout[:1], ("", "Z"))
+        self.assertEqual([self.lives(x) for x in pids], [False] * 3)
+        self.assertEqual((self.wait(chat, "idle")["doing"], self.agent(chat)["mode"]), ("What you set for this chat ended the command in the background: Watch the CI run", "ask"))
+
+    def checks(self, repo):
+        """The check of this project ends when there is a file `go`, with the number in it."""
+        first = self.in_project(repo, "hello")
+        self.wait(first, "idle")
+        self.assertEqual(self.call("POST", f"/api/agents/{first}/check", {"command": f"until [ -s {self.home}/go ]; do sleep 0.02; done; exit $(cat {self.home}/go)"})[0], 200)
+
+    def switch(self, chat, mode):
+        self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": mode})[0], 200)
+
+    def notes(self, chat): return [e["text"] for e in self.events(chat, "note") if "check" not in e["text"]]
+
+    STILL_RUNS = "The turn that runs now still works as before (auto). Stop ends it at once"
+
+    def test_a_switch_before_the_engine_starts_counts_for_that_turn(self):
+        runs = self.claude_that("")
+        repo, _ = self.project()
+        self.saves_slowly()
+        for mode, runs_in in (("ask", "manual"), ("plan", "plan")):
+            open(f"{self.home}/slow", "w").close()
+            chat = self.in_project(repo, "hello", mode="auto")
+            self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
+            os.remove(f"{self.home}/saving")
+            self.switch(chat, mode)
+            a = self.wait(chat, "idle", seconds=20)
+            self.assertEqual((runs()[-1]["mode"], a["turn_mode"], self.notes(chat)), (runs_in, mode, []))
+
+    def test_a_switch_counts_at_once_for_a_process_that_rests_while_vitals_works(self):
+        runs = self.claude_that(self.BEHIND.replace("begin(), answer(\"It is green\")", """open("late.txt", "w").close(), begin(), answer("It is green")""") + """
+if prompt == "later": until("answers")
+if prompt in ("one", "later"): open("made.txt", "a").write(prompt), stay()
+""")
+        self.saves_slowly()
+        repo, _ = self.project()
+        self.checks(repo)
+        gone = "What you set for this chat ended the command in the background: Watch the CI run"
+        for when in ("in the turn", "in the check", "in the save"):
+            with self.subTest(when):
+                for name in ("go", "cfg-answers", "cfg-ends"): self.put(name, "")
+                # One that is ended never gets to note its run.
+                before, starts = len(runs()), len(self.starts())
+                chat = self.in_project(repo, "later" if when == "in the turn" else "one")
+                if when == "in the turn":
+                    self.assertTrue(self.until(lambda: len(self.starts()) == starts + 1))
+                    self.switch(chat, "ask")
+                    self.assertEqual(self.notes(chat), [self.STILL_RUNS])
+                    self.put("cfg-answers", "yes")
+                self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+                pid, command = self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
+                if when == "in the check":
+                    self.assertTrue(self.lives(pid))
+                    self.switch(chat, "ask")
+                # Whoever looks finds it gone, and the check still runs.
+                if when != "in the save": self.assertEqual((self.lives(pid), self.lives(command), self.events(chat, "check")), (False, True, []))
+                self.put("go", "0" if when == "in the save" else "1")
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                if when == "in the save":
+                    open(f"{self.home}/slow", "w").close()
+                    self.answer(chat, "two")
+                    self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
+                    self.assertTrue(self.lives(pid))
+                    began = time.time()
+                    self.switch(chat, "ask")
+                    self.assertEqual((self.lives(pid), self.lives(command)), (False, True))
+                    self.assertLess(time.time() - began, 2)  # the save takes 4 seconds
+                    self.wait(chat, "idle", seconds=20)
+                    self.assertEqual(([(r["mode"], r["prompt"]) for r in runs()[before:]], self.notes(chat), self.lives(command)), ([("manual", "two")], [gone], False))
+                    continue
+                # It failed. Nothing is sent back, because that would need a new process and end the command.
+                time.sleep(0.5)
+                self.assertEqual((len(self.starts()), self.lives(command), [e["text"].partition(":")[0] for e in self.events(chat, "check")]), (starts + 1, True, ["Not proved"]))
+                self.put("cfg-ends", "yes")
+                self.wait(chat, "idle", seconds=10)
+                self.assertEqual(([r["mode"] for r in runs()[before:]], self.events(chat, "held"), os.path.exists(f"{repo}/late.txt")), (["manual"], [], False))
+
+    def test_failed_work_is_not_sent_back_when_that_would_end_a_command(self):
+        """Only then, such as when the process that rests was started without trust, and the person gives it while the check runs."""
+        self.claude_that(self.BEHIND + """
+if prompt == "one": open("made.txt", "a").write("x"), stay()
+""")
+        repo, _ = self.project()
+        self.checks(repo)
+        # When nobody changes anything it is sent back, into the process that is there. Also in the first turn, which began without a conversation.
+        for turn, trusts in ((1, False), (2, False), (2, True)):
+            with self.subTest(turn=turn, trusts=trusts):
+                self.put("go", "")
+                chat = self.in_project(repo, "one" if turn == 1 else "hello")
+                if turn == 2:
+                    self.wait(chat, "idle")
+                    self.answer(chat, "one")
+                self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+                starts, pid, command = len(self.starts()), self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
+                if trusts: self.assertTrue(self.trust(chat, True))
+                self.put("go", "1")
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                self.assertEqual(["Sent back" in e["text"] for e in self.events(chat, "check")], [False] if trusts else [True, False])
+                self.assertEqual((self.agent(chat)["turns"], self.lives(pid), self.lives(command), len(self.starts()), self.agent(chat)["behind"]), (turn, True, True, starts, 1))
+
+    def test_failed_work_goes_to_no_login_that_was_removed_since(self):
+        """The conversation moved to the other login in this turn, and the person removes that one while the check runs."""
+        self.claude_that(self.BEHIND + """
+if prompt == "full": say(type="rate_limit_event", rate_limit_info={"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": int(time.time()) + 9000}}})
+if "one" in prompt: open("made.txt", "a").write("x"), stay()
+""")
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": n, "kind": "claude", "config_dir": f"{self.home}/{n}"} for n in ("cfg", "spare")], f)
+        self.again(f"{self.home}/fake-claude")
+        repo, _ = self.project()
+        self.checks(repo)
+        chat = self.in_project(repo, "full")
+        self.assertEqual(self.wait(chat, "idle")["session_account"], "cfg")
+        self.answer(chat, "one")
+        self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+        self.assertEqual(self.agent(chat)["session_account"], "spare")
+        command = self.read(f"{self.home}/spare-command")
+        self.assertEqual(self.call("DELETE", "/api/accounts/spare")[0], 200)
+        self.put("go", "1")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        self.assertEqual((["Sent back" in e["text"] for e in self.events(chat, "check")], self.lives(command)), ([False], True))
+
+    def trust(self, chat, yes):
+        return self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})[1]["on"]
+
+    def test_when_trust_is_taken_back_the_chat_names_every_turn_that_still_has_it(self):
+        self.claude_that(self.HEARS + """
+open(folder + "-starts", "a").write(f"{os.getpid()}\\n")
+if prompt == "later": until("answers")
+""")
+        (repo, _), (elsewhere, _) = self.project(), self.project()
+        lead = self.in_project(repo, "hello")
+        self.wait(lead, "idle")
+        self.assertTrue(self.trust(lead, True))
+        still = lambda: [e["text"] for e in self.events(lead, "note") if "still works as before" in e["text"] or "Still at work" in e["text"]]
+        for name, where, more in (("painter", repo, {"parent": lead}), ("writer", repo, {}), ("asks", repo, {"mode": "ask"}), ("other", elsewhere, {})):
+            self.in_project(where, "later", name=name, **more)
+        self.assertTrue(self.until(lambda: len(self.starts()) == 5))
+        self.assertFalse(self.trust(lead, False))
+        named = "Still at work as before, until their turn ends: painter (trusted), writer (trusted)"
+        self.assertEqual(still(), [named])
+        self.assertTrue(self.trust(lead, True))
+        self.answer(lead, "later")
+        self.assertTrue(self.until(lambda: len(self.starts()) == 6))
+        self.assertFalse(self.trust(lead, False))
+        self.assertEqual(still()[1:], ["The turn that runs now still works as before (trusted). Stop ends it at once", named])
+        self.put("cfg-answers", "yes")
+        self.wait(lead, "idle")
+
+    def test_after_the_answer_neither_the_check_nor_a_repair_has_more_than_was_picked(self):
+        runs = self.claude_that(self.HEARS + """
+open(folder + "-starts", "a").write(f"{os.getpid()}\\n")
+if prompt != "hello": open("made.txt", "a").write("x")
+if prompt == "later": until("answers")
+""")
+        repo, _ = self.project()
+        self.checks(repo)
+        modes = lambda: [r["mode"] for r in runs()[before:]]
+        for mode, then in (("ask", ["auto"] + ["manual"] * 3), ("plan", ["auto"])):
+            self.put("go", "")
+            before, chat = len(runs()), self.in_project(repo, "one")
+            self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+            self.switch(chat, mode)
+            self.assertEqual(self.notes(chat), [])
+            self.put("go", "1")
+            self.assertEqual((self.wait(chat, "idle", seconds=20)["proof"], modes()), ("not_proved", then))
+        # Set while it worked. Then a check would be a command that the chat may not run, so the next turn makes up for it.
+        self.put("go", "0")
+        before, starts, chat = len(runs()), len(self.starts()), self.in_project(repo, "later")
+        self.assertTrue(self.until(lambda: len(self.starts()) == starts + 1))
+        self.switch(chat, "plan")
+        self.assertEqual(self.notes(chat), [self.STILL_RUNS])
+        self.put("cfg-answers", "yes")
+        self.assertEqual((self.wait(chat, "idle", seconds=20)["proof"], self.events(chat, "check")), ("no_check", []))
+        self.switch(chat, "auto")
+        self.answer(chat, "hello")
+        self.assertTrue(self.until(lambda: self.agent(chat)["proof"] == "proved"))
+        self.assertEqual(modes(), ["auto", "auto"])
+
+    def test_a_command_that_ends_just_before_a_switch_is_not_forgotten(self):
+        """Claude Code had no time to say that it ended."""
+        runs = self.claude_that(self.BEHIND.replace("command.poll() is not None:", "command.poll() is not None and False:") + """
+if prompt == "one": stay()
+""")
+        chat = self.new("one")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        command = self.read(f"{self.home}/cfg-command")
+        self.put("cfg-ends", "yes")
+        self.assertTrue(self.until(lambda: not self.lives(command)))
+        self.switch(chat, "ask")
+        self.assertTrue(self.until(lambda: len(runs()) == 1))
+        self.assertEqual((self.wait(chat, "idle")["behind"], runs()[-1]["mode"], [e["text"] for e in self.events(chat, "woke")]), (0, "manual", ["The command in the background ended: Watch the CI run"]))
+
+    def test_a_new_process_that_goes_on_gets_no_more_than_the_old_one_had(self):
+        """The chat is in `auto`, but its turn was asked for by an agent in `ask`. Then the project is trusted no longer."""
+        runs = self.claude_that(self.BEHIND + """
+seen["told"] = told
+if prompt == "one": stay()
+""")
+        repo, _ = self.project()
+        asks, chat = [self.in_project(repo, "hello", mode=mode) for mode in ("ask", "auto")]
+        for id in (asks, chat): self.wait(id, "idle")
+        trust = lambda yes: self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})[1]["on"]
+        self.assertTrue(trust(True))
+        self.answer(chat, "one", **{"from": asks})
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        self.assertFalse(trust(False))
+        before = len(runs())
+        self.put("cfg-ends", "yes")
+        self.wait(chat, "idle", seconds=10)
+        self.assertEqual(([run["mode"] for run in runs()[before:]], self.agent(chat)["mode"], self.agent(chat)["turn_mode"]), (["manual"], "auto", "ask"))
+
     def test_only_the_person_ends_a_command_in_the_background(self):
         self.claude_that(self.BEHIND + "stay()")
         chat, other = self.new("go"), self.new("go")
@@ -1380,7 +1848,7 @@ def stay():
         said = lambda: sorted(e["text"] for e in self.events(chat, "say"))
         self.assertTrue(self.until(lambda: len(said()) == 3 and self.agent(chat)["answered"]))
         self.assertEqual((self.lives(pid), self.lives(command), self.starts()[-1][1]), (False, False, "low"))
-        self.assertIn("What you set for this chat before your message ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
+        self.assertIn("What you set for this chat ended the command in the background: Watch the CI run", [e["text"] for e in self.events(chat, "note")])
         # Each of them once, the other agent's in the turn of the person's.
         self.assertEqual({t.split("\n")[-1].replace("The answer to ", "") for t in said()}, {"go", "Use cents", "Use dots"})
         self.assertEqual([e["text"] for e in self.events(chat, "user") + self.events(chat, "read")], ["go", "Use cents", "Use dots"])
@@ -1408,12 +1876,15 @@ if prompt == "go": stay()
         self.wait(chat, "idle", seconds=30)
         self.assertEqual((self.agent(chat)["doing"], self.lives(self.starts()[-1][0])), ("The command in the background ended: Watch the CI run", False))
         self.put("cfg-ends-quietly", "")
-        # Vitals closes, or is killed.
-        for end in (self.proc.terminate, lambda: self.proc.kill()):
+        # Vitals closes, or is killed. Also once the command has outlived its process, because the chat may do less.
+        for end, less in (("terminate", False), ("kill", False), ("terminate", True), ("kill", True)):
             chat = self.new("go")
             self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
             left = [self.starts()[-1][0], self.read(f"{self.home}/cfg-command")]
-            end(), self.proc.wait(20)
+            if less:
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"mode": "plan"})[0], 200)
+                self.assertEqual([self.lives(x) for x in left], [False, True])
+            getattr(self.proc, end)(), self.proc.wait(20)
             self.assertTrue(self.until(lambda: not any(map(self.lives, left)), seconds=10))
             self.again(f"{self.home}/fake-claude")
             a = self.agent(chat)
@@ -1713,6 +2184,34 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
                 self.assertEqual([e["text"] for e in self.events(lead, "say")], ["In cents then", "It is green"][:2 if how == "move" else 1])
                 if how != "old": self.assertEqual(self.events(lead, "stopped") + self.events(lead, "error"), [])
 
+    def test_a_message_that_waits_is_kept_when_vitals_is_killed_between_two_turns(self):
+        """Within the few milliseconds after the end of a turn, before the message has begun its own."""
+        runs = self.claude_that(self.HEARS + """
+if prompt == "deaf": sys.stdout.flush(), until("go")
+if prompt == "fail": sys.stdout.flush(), until("go"), print(json.dumps({"type": "result", "is_error": True, "result": "It broke"}), flush=True), p.kill(), sys.exit(1)
+""")
+        for words, end in (("deaf", "done"), ("fail", "error")):
+            with self.subTest(words):
+                self.put("cfg-go", "")
+                chat = self.new(words)
+                self.assertTrue(self.until(lambda: "session" in self.kinds(chat)))
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}", {"effort": "low"})[0], 200)
+                self.answer(chat, "Use cents")
+                before, stop = len(runs()), time.time() + 20
+                self.put("cfg-go", "yes")
+                with open(f"{self.home}/agents/{chat}/events.jsonl") as f:
+                    text = f.read()
+                    while f'"kind":"{end}"' not in text and time.time() < stop: text += f.read()
+                self.proc.kill()
+                self.again(f"{self.home}/fake-claude")
+                a = self.agent(chat)
+                self.assertEqual((a["cut_off"], a["turns"], a["doing"]), (True, 1, "Vitals stopped before it read your last message. It can go on from here."))
+                self.assertEqual(self.call("POST", f"/api/agents/{chat}/continue")[0], 200)
+                self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 2 and self.agent(chat)["state"] == "idle"))
+                self.answer(chat, "Thanks")
+                self.assertTrue(self.until(lambda: self.agent(chat)["turns"] == 3 and self.agent(chat)["state"] == "idle"))
+                self.assertEqual([run["prompt"].count("Use cents") for run in runs()[-2:]], [1, 0], runs()[before:])
+
     def test_a_request_that_claude_never_began_with_goes_along_with_the_next_ones(self):
         """It hangs before its first line, twice, and once more after a restart of Vitals."""
         self.claude_that(self.HEARS)
@@ -1748,6 +2247,30 @@ if how == "move": until("ends"), behind(), say(type="system", subtype="task_noti
         last = told()[-1]
         self.assertTrue(last.index("BIG TASK") < last.index("Use cents") < last.index("Use dots"), last)
         self.assertEqual([last.count(words) for words in ("BIG TASK", "a42b", "Use cents", "Use dots")], [1, 1, 1, 1], last)
+
+    def test_a_turn_that_fails_at_its_start_forgets_nothing_that_was_put_aside_for_it(self):
+        """The person sees that their message failed, and sends it again. What they had asked for before it they take for kept."""
+        self.claude_that(self.HEARS + """
+open(folder + "-told", "a").write(json.dumps(told) + "\\n")
+if prompt == "paint": print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": "npm test"}}]}}))
+sys.stdout.flush()
+if prompt in ("paint", "draw"): until("never")
+if prompt.endswith("In blue"): print(json.dumps({"type": "result", "is_error": True, "result": "It broke"}), flush=True), p.kill(), sys.exit(1)
+""")
+        told = lambda: [json.loads(line) for line in self.read(f"{self.home}/cfg-told").splitlines()]
+        for words, kept in (("paint", "Running npm test"), ("draw", "draw")):
+            with self.subTest(words):
+                chat = self.new(words)
+                self.assertTrue(self.until(lambda: ("tool" if words == "paint" else "session") in self.kinds(chat)))
+                self.answer(chat, "In blue")
+                self.call("POST", f"/api/agents/{chat}/stop?only=turn")
+                self.wait(chat, "failed", seconds=20)
+                self.answer(chat, "Again")
+                self.wait(chat, "idle")
+                self.assertTrue(kept in told()[-1] and told()[-1].endswith("Again") and "In blue" not in told()[-1], told()[-1])
+                self.answer(chat, "Next")
+                self.wait(chat, "idle")
+                self.assertEqual(told()[-1], "Next")
 
     def test_what_was_lost_when_claude_had_to_be_ended_is_told_to_the_next_turn(self):
         """One that goes on writing is not ended. One that says nothing any more is, and the next turn hears what that ended."""
@@ -2166,7 +2689,8 @@ out(type="result", is_error=False, result="Done")
         self.assertEqual((limits()[0]["state"], limits()[0]["windows"]), ("ready", []))
         self.log_in("main", "")
         self.assertTrue(self.until(lambda: who() == [None, "two@example.com"], 10), limits())
-        self.assertEqual(self.call("GET", "/api/accounts")[1][0]["state"], "login")
+        # The address goes before the answer that nobody is logged in has come.
+        self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][0]["state"] == "login", 10), limits())
         # Without that sign the list of accounts still finds out.
         self.put("work/who", "four@example.com")
         self.assertTrue(self.until(lambda: self.call("GET", "/api/accounts")[1][1].get("who") == "four@example.com", 15))
@@ -2819,18 +3343,36 @@ exit 1
         self.assertEqual((len(self.events(id, "user")), len(self.events(id, "message"))), (1, 3))
 
     def test_stop_shows_at_once_for_an_agent_that_waits_for_a_slot(self):
-        others = [self.new("slow slow slow slow slow slow") for _ in range(8)]
-        for o in others:
-            self.wait(o, "working")
-        id = self.new("step")
+        self.proc.terminate(), self.proc.wait(20)
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.slots = 1\n")
+        self.start()
+        lead = self.wait(self.new("step"), "idle")["id"]
+        # Only what agents start waits for a slot. What the person sends begins at once.
+        other = self.helper(lead, "slow slow slow slow slow slow")
+        self.wait(other, "working")
+        id = self.helper(lead, "step")
+        self.assertEqual((self.agent(id)["state"], self.agent(id)["doing"]), ("queued", "Waiting for a free slot"))
         self.call("POST", f"/api/agents/{id}/stop")
         self.assertEqual(self.agent(id)["state"], "stopped")
-        for o in others:
-            self.call("POST", f"/api/agents/{o}/stop")
-        for o in others:
-            self.wait(o, "stopped")
+        self.call("POST", f"/api/agents/{other}/stop")
+        self.wait(other, "stopped")
         time.sleep(0.5)
         self.assertEqual((self.kinds(id).count("stopped"), self.kinds(id).count("tool")), (1, 0))
+
+    def test_a_stop_while_a_turn_begins_is_never_overtaken(self):
+        """Its engine may have started by then. It is ended first, and only then the chat says "Stopped"."""
+        ids = []
+        for n in range(15):
+            ids.append(self.new("slow slow slow step"))
+            time.sleep(n * 0.004)
+            self.call("POST", f"/api/agents/{ids[-1]}/stop")
+        for id in ids: self.wait(id, "stopped", seconds=5)
+        time.sleep(3)
+        for id in ids:
+            kinds = self.kinds(id)
+            # That work there cannot be undone may still be said after it. That is no work.
+            self.assertEqual((self.agent(id)["state"], kinds.count("stopped"), kinds.count("tool"), set(kinds[kinds.index("stopped") + 1:]) - {"note"}), ("stopped", 1, 0, set()), kinds)
+            self.assertEqual({e["text"][:24] for e in self.events(id, "note")} - {"Work here cannot be undo"}, set())
 
     def test_an_agent_finds_the_programs_of_the_persons_own_shell(self):
         own = f"{self.home}/own tools"
@@ -2851,6 +3393,7 @@ exit 1
     def test_closing_during_a_save_starts_no_engine(self):
         """A Git that needs three seconds stands for a big project or a slow disk."""
         folder = tempfile.mkdtemp(prefix="vitals-git-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         with open(f"{folder}/git", "w") as f:
             f.write(f"#!/bin/sh\ncase \" $* \" in *' --exec-path '*) echo {folder}; exit;; *' add '*) touch {folder}/adding; sleep 3;; esac\nexec {shutil.which('git')} \"$@\"\n")
         os.chmod(f"{folder}/git", 0o755)
@@ -2960,6 +3503,150 @@ exit 1
         self.assertEqual(stream.readline().decode().strip(), f"data: {id}")
         self.assertFalse(os.path.exists(f"{self.home}/open.command"))
         self.assertEqual(self.call("POST", "/api/agents/nobody/show")[0], 404)
+
+    def app(self, name, **where):
+        """A window of the app that is open: its stream, and what it says about itself."""
+        stream = urllib.request.urlopen(urllib.request.Request(
+            f"{URL}/api/stream?app={name}", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        self.assertEqual(self.call("POST", f"/api/apps/{name}", where)[0], 200)
+        return stream
+
+    def frames(self, stream):
+        """The next chat that this window is sent to."""
+        line = ""
+        while line.strip() not in ("event: show", "event: front"):
+            line = stream.readline().decode()
+        return line.split()[1], stream.readline().decode().split()[1]
+
+    def test_a_click_on_a_notification_brings_one_window(self):
+        one, two, none = (self.wait(self.new("step"), "idle")["id"] for _ in range(3))
+        older = self.app("a1", agents=[one], used=10)
+        newer = self.app("a2", agents=[two], used=20)
+        pane = self.app("a3", agents=[none], pane=True, used=30)
+        nameless = urllib.request.urlopen(urllib.request.Request(URL + "/api/stream", headers={"Authorization": f"Bearer {self.key}"}), timeout=5)
+        show = lambda id: self.assertEqual(self.call("POST", f"/api/agents/{id}/show"), (200, {"apps": 1}))
+        show(one), show(two), show(none)
+        self.assertEqual([self.frames(s) for s in (older, newer, pane)], [("front", one), ("front", two), ("front", none)])
+        # Closed. The next click finds the one that was used last, and never the pane that was opened for another chat.
+        self.call("POST", "/api/apps/a3", {"agents": [two], "pane": True, "used": 40})
+        older.close()
+        time.sleep(0.5)
+        show(one)
+        self.assertEqual(self.frames(newer), ("front", one))
+        newer.close()
+        time.sleep(0.5)
+        show(one)  # the only one left that can go there is of an older version
+        self.assertEqual(self.frames(nameless), ("show", one))
+        self.assertEqual(self.call("POST", "/api/apps/A1", {})[0], 422)
+
+    def notified(self):
+        """What the person would have seen since the last look."""
+        if not os.path.exists(f"{self.home}/silenced"):
+            return []
+        with open(f"{self.home}/silenced") as f:
+            return [(n["title"], n["text"], n["agent"]) for n in map(json.loads, f)]
+
+    def hears(self, *expected):
+        """They see just these in all, and no more a moment later."""
+        self.assertTrue(self.until(lambda: len(self.notified()) >= len(expected), seconds=20), self.notified())
+        time.sleep(2)
+        self.assertEqual(self.notified(), list(expected))
+
+    def loud(self):
+        """The settings as everybody has them. What would show is written down instead."""
+        open(f"{self.home}/vitals.lua", "w").close()
+
+    def works(self, lead, name):
+        """A helper that works until `ends` is called with its name."""
+        return self.call("POST", "/api/agents", {"name": name, "dir": "/tmp", "prompt": f"sh while [ ! -e {self.home}/{name} ]; do sleep 0.1; done", "parent": lead})[1]["id"]
+
+    def ends(self, name):
+        open(f"{self.home}/{name}", "w").close()
+
+    def rests(self, id, turns):
+        self.assertTrue(self.until(lambda: self.agent(id)["turns"] == turns and self.agent(id)["state"] == "idle"), self.agent(id))
+
+    def test_a_lead_is_done_when_its_helpers_are_and_each_of_them_may_ask(self):
+        self.loud()
+        lead = self.wait(self.new("step"), "idle")["id"]
+        done = ("t is done", "Test answer from one", lead)
+        self.hears(done)
+        baker, cook = self.works(lead, "Baker"), self.works(lead, "Cook")
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.rests(lead, 2)
+        self.hears(done)
+        # Both ask, one while the question of the other is open.
+        for id, text in ((baker, "White?"), (cook, "Salt?")):
+            self.call("POST", f"/api/agents/{id}/need", {"text": text})
+        asked = [done, ("t needs you", "Baker: White?", baker), ("t needs you", "Cook: Salt?", cook)]
+        self.hears(*asked)
+        self.ends("Baker"), self.ends("Cook")
+        self.wait(baker, "needs_you"), self.wait(cook, "needs_you")
+        self.call("POST", f"/api/agents/{baker}/prompt", {"text": "step"})
+        self.wait(baker, "idle")
+        self.hears(*asked)
+        self.call("POST", f"/api/agents/{cook}/prompt", {"text": "step"})
+        self.rests(lead, 3)
+        self.hears(*asked, done)
+
+    def test_an_answer_and_what_follows_from_its_command_are_both_told(self):
+        self.claude_that(self.BEHIND + "stay()")
+        self.again(f"{self.home}/fake-claude")
+        self.loud()
+        chat = self.new("go")
+        self.hears(("t is done", "The answer to go", chat))
+        self.put("cfg-ends", "yes")
+        self.wait(chat, "idle", seconds=10)
+        self.hears(("t is done", "The answer to go", chat), ("t is done", "It is green", chat))
+
+    def test_a_reminder_far_away_swallows_no_end(self):
+        self.loud()
+        chat = self.wait(self.new("step"), "idle")["id"]
+        done = ("t is done", "Test answer from one", chat)
+        self.hears(done)
+        self.assertTrue(self.tool(chat, "remind_me", {"when": "in 20h", "text": "step"})[0])
+        self.call("POST", f"/api/agents/{chat}/prompt", {"text": "step"})
+        self.rests(chat, 2)
+        self.hears(done, done)
+
+    def test_nobody_is_told_what_they_look_at(self):
+        self.loud()
+        front = lambda: re.search(r'"([\w.-]+)"\s*$', self.in_front(), re.M)
+        app = front().group(1) if sys.platform == "darwin" and front() else ""
+        chat = self.wait(self.new("sh sleep 1"), "working")["id"]
+        now = lambda: int(time.time() * 1000)
+        turn = lambda: self.call("POST", f"/api/agents/{chat}/prompt", {"text": "step"})
+        heard = 0
+        # Not in front, long ago, in a window whose app is not the one in front, and in one that nobody knows.
+        aways = [{"front": False, "used": now(), "app": app}, {"front": True, "used": now() - 120_000, "app": app}]
+        if sys.platform == "darwin":
+            aways += [{"front": True, "used": now(), "app": "dev.vitals.nobody"}, {"front": True, "used": now()}]
+        for at, where in enumerate(aways):
+            if at:
+                turn()
+            with self.app("a1", agents=[chat], **where):
+                self.rests(chat, at + 1)
+                heard += 1
+                self.assertTrue(self.until(lambda: len(self.notified()) == heard, seconds=20), (where, self.notified()))
+        if sys.platform == "darwin" and not app:
+            return  # nobody is logged in at this Mac, so no app is in front
+        for _ in range(5):  # whoever works here may go to another app meanwhile
+            before = front()
+            with self.app("a1", agents=[chat], front=True, used=now(), app=before.group(1) if before else ""):
+                turns = self.agent(chat)["turns"] + 1
+                turn()
+                self.rests(chat, turns)
+                time.sleep(3)
+            if (front() and front().group(1)) == (before and before.group(1)):
+                return self.assertEqual(len(self.notified()), heard)
+            heard = len(self.notified())
+
+    def in_front(self):
+        """What a Mac says about the app in front."""
+        if sys.platform != "darwin":
+            return ""
+        ask = lambda *words: subprocess.run(["/usr/bin/lsappinfo", *words], capture_output=True, text=True).stdout.strip()
+        return ask("info", "-only", "bundleid", ask("front"))
 
     def test_restart_waits_for_the_agents_and_starts_nothing_by_itself(self):
         port = ("--port", str(PORT))
@@ -3160,6 +3847,7 @@ exit 1
 
     def test_a_skill_is_listed_and_runs_by_its_name(self):
         repo = tempfile.mkdtemp(prefix="vitals-skills-")
+        self.addCleanup(shutil.rmtree, repo, ignore_errors=True)
         os.makedirs(f"{repo}/.claude/skills/twice")
         with open(f"{repo}/.claude/skills/twice/SKILL.md", "w") as f:
             f.write("---\ndescription: Does it twice.\n---\nplease step now\n")

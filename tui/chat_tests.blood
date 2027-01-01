@@ -244,13 +244,13 @@ test "Ctrl+C never closes the app by surprise" {
     assert asked.confirm is .Some(_) && asked.on_key('c', terminal.MOD_CTRL) is .Redraw && asked.confirm is .None
 }
 
-test "the line under the box keeps the branch whole, however long the folder" {
+test "the line under the name keeps the branch whole, however long the folder" {
     for w in [80u16, 100] {
         let app = ready(w.to_u64())
         app.agents[app.find("a") ?? 0].dir = "/work/a-folder-with-a-long-name/and-another-one/shop"
         app.go("a")
         press(mut app, "i")
-        app.branches.insert("/work/a-folder-with-a-long-name/and-another-one/shop", "feature/login")
+        app.checkouts.insert("/work/a-folder-with-a-long-name/and-another-one/shop", Checkout { branch: "feature/login", top: "/work/a-folder-with-a-long-name/and-another-one/shop" })
         assert picture(mut app, w, false).contains("shop   feature/login")
     }
 }
@@ -267,7 +267,7 @@ test "an agent with its own copy names the project, not the folder of the copy" 
     // While it waits, it shows how long and no beat.
     app.agents[i].state = "queued"
     let _ = app.on_key('l', terminal.MOD_CTRL)
-    let row = [l.clone() for l in picture(mut app, 80, false).lines() if l.contains("› Agent a")]
+    let row = [l.clone() for l in picture(mut app, 80, false).lines() if l.contains("› ${app.look.sign("queued")} Agent a")]
     // The name Vitals gave the branch says nothing.
     app.agents[i].branch = "vitals/ad5585efe68ce"
     let _ = app.on_key('l', terminal.MOD_CTRL)
@@ -318,6 +318,9 @@ test "what was sent leaves the disk at once, so a window opened then does not ta
     press(mut app, "h")
     app.set_draft("a", "")
     app.by_key = true
-    app.now = 10_150
-    assert app.saves_now()
+    // In the same moment, and also when the clock of the computer was set back.
+    for now in [10_000u64, 9_500] {
+        app.now = now
+        assert app.saves_now()
+    }
 }

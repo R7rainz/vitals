@@ -51,6 +51,7 @@ pub struct App {
     pub closed: Vec<vitals.core.Agent> = []
     /// What the daemon can see of `shown`.
     pub shown_told: str = ""
+    pub typed_told: Option<str> = .None
     pub rows: Vec<Row> = []
     /// The agents in `rows` by their names, because an agent that goes moves the others in `agents`.
     pub row_ids: Vec<str> = []
@@ -121,6 +122,14 @@ pub struct App {
     pub beating: bool = false
     /// The person is in another window, as far as the terminal says so.
     pub away: bool = false
+    /// The name of this window for the daemon, and what it told about itself last. See front.blood.
+    pub me: str = ""
+    pub where_told: Option<vitals.daemon.Window> = .None
+    /// The person is in this window for certain, which only a terminal can know that tells when they leave.
+    pub front: bool = false
+    pub tells_focus: bool = false
+    /// When they last did something here.
+    pub used_at: u64 = 0
     /// The code block under the mouse: its item and its number.
     pub over: Option<(u64, u64)> = .None
     /// Text for the clipboard of the terminal, because this computer has no other.
@@ -145,6 +154,7 @@ pub struct App {
     pub last_version: str = ""
     /// Opens again after it left, as the new version.
     pub reopen: bool = false
+    pub follow: Follow = Follow {}
     /// The card of a login that goes on. See login.blood.
     pub login: Option<Login> = .None
     pub tips: Vec<vitals.insight.Suggestion> = []
@@ -201,10 +211,9 @@ pub struct App {
     pub spared_until: u64 = 0
     /// In which chat.
     pub spared: str = ""
-    /// The Git branch of folders, and which one was read last.
-    pub branches: Map<str, str> = Map.new()
-    pub branch_of: str = ""
-    pub branch_at: u64 = 0
+    /// What Git says about folders, and when that was read.
+    pub checkouts: Map<str, Checkout> = Map.new()
+    pub checked_at: u64 = 0
     /// Panes of the terminal, see beside.blood.
     pub beside: Beside = Beside {}
     pub form: Option<Form> = .None
@@ -230,8 +239,12 @@ pub struct App {
     pub held: bool = false
     /// Whose drafts changed since they were last written to the disk, and when that was.
     pub unsaved: Set<str> = []
+    /// The drafts as this window last wrote or found them there.
+    pub on_disk: Map<str, str> = Map.new()
     /// The last write failed, so the next one takes its time.
     pub save_failed: bool = false
+    /// Since when another window was writing at each try. 0 when it was not at the last one.
+    pub save_waits: u64 = 0
     pub saved_at: u64 = 0
     /// What `view.json` holds.
     pub view_saved: LastView = LastView {}
@@ -372,8 +385,15 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 a.say(clean("${n.title}: ${n.text}", false), false)
                 changed = true
             }
-            // The person clicked a notification about this agent.
-            .Frame { name: "show", data } => if a.find(data) is .Some(_) || a.closed_at(data) is .Some(_) {
+            // The person clicked a notification about this agent, and with `front` this is the one window that comes to them. A daemon
+            // of an older version tells all with `show`.
+            .Frame { name: "show" | "front", data } => {
+                if s is .Frame { name: "front", .. } { a.calls.push(.Raise) }
+                if a.find(data) is .None && a.closed_at(data) is .None { continue }
+                // Nothing may stay in front of the chat.
+                a.page = .None
+                a.menu = false
+                a.picker = .None
                 a.open_again(data)
                 a.go(data)
                 a.write()
@@ -439,8 +459,10 @@ priv fn App.start_from(mut a: App, state: str) {
     let now = std.json.decode<Overview>(state) ?? return a.say("Vitals answered in an unknown form. Is it an older version?", true)
     let before = a.row_at()
     a.set_link(.Online)
+    if !a.opening { a.came_back() }
     a.agents = [x.clone() for x in now.agents if x.closed.is_empty()]
     a.closed = [x.clone() for x in now.agents if !x.closed.is_empty()]
+    a.keep_panes_as_they_are()
     a.slots = now.slots
     a.cut_seen = false
     a.list_changed(before)
@@ -572,7 +594,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             if !more.is_empty() { a.put_in_box(more) }
         }
         .Run { .. } => { let _ = a.message_done(call, true) }
-        .EndRun { .. } => {}
+        .EndRun { .. } | .Here { .. } | .Raise => {}
         .Prompt { id, .. } => {
             let _ = a.message_done(call, true)
             if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }
@@ -617,7 +639,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             a.say(if command.is_empty() { "This project has no check any more" } else { "Saved. Work in this project is checked from now on" }, false)
         }
         // How it went is an event of the agent.
-        .Undo { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
+        .Undo { id, .. } | .Shorten { id, .. } => { if a.update(text) { a.list_changed(a.row_at()) } }
         .OpenPane { id, most } => a.pane_came(id, most == 0, text)
         .Leave => a.leave_pane()
         .GoToTmux { install } => a.go_to_tmux(install)
@@ -642,6 +664,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
         .Widgets => if (try std.json.decode<vitals.daemon.Widgets>(text)) is .Ok(w) { a.numbers = .Some(w.clone()) }
         .Updates | .LookForUpdate => a.updates_came(text, false)
         .Install => a.installed(text)
+        .LookAtProgram { .. } => a.program_is(text)
         .Tips => a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
         .TakeTip { accept, .. } => {
             a.tips = std.json.decode<Vec<vitals.insight.Suggestion>>(text) ?? []
@@ -700,12 +723,13 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         return
     }
     if call is .Elsewhere { .. } { return a.no_others() }
-    if call is .Facts { .. } | .Models | .Automations | .Servers { .. } | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Facts { .. } | .Models | .Automations | .Servers { .. } | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } | .Here { .. } { return }
     // While the line is cut it is asked for again.
     if call is .TakeOver { .. } && a.link is .Online { a.end_taking() }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }
     if call is .OpenPane { id, most } { return a.pane_refused(id, most == 0, why) }
     if call is .Install { return a.not_installed(why) }
+    if call is .LookAtProgram { .. } { return a.program_fails() }
     if call is .LookForUpdate { a.updating.looks = false }
     if call is .Look { key, .. } { return a.looked_at(key, .None, why) }
     // What was typed for it comes back.

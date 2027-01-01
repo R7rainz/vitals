@@ -8,8 +8,20 @@ test "work was put aside only when a turn had done something, however many got n
     assert left_open(events) == (false, true)
     events = [went("user", "Paint"), went("tool", "Editing a"), next.clone(), went("user", "In blue"), went("session", ""), next.clone(), went("user", "Matt")]
     assert left_open(events) == (true, true)
+    for e in [went("error", "Failed"), went("user", "Matt, please")] { events.push(e.clone()) }
+    assert left_open(events) == (true, true)
     for e in [went("say", "Done"), went("done", "Finished"), went("user", "Next")] { events.push(e.clone()) }
     assert left_open(events) == (false, false)
+    // A check that did not run after an answer is made up for by the next turn, also by one that the agent begins by itself.
+    let answered = vitals.core.Event { why: vitals.core.ANSWERED, detail: UNCHECKED, ..went("done", "") }
+    events = [went("user", "Paint"), went("tool", "Editing a"), answered, went("woke", "")]
+    assert left_open(events) == (false, true)
+    events[3] = vitals.core.Event { why: vitals.core.OVER, ..went("done", "") }
+    events.push(went("user", "Next"))
+    assert left_open(events) == (false, true)
+    // Work that failed was not put aside, and one the person ended is over.
+    assert left_open([went("user", "Paint"), went("tool", "Editing a"), went("error", "Failed"), went("user", "Next")]) == (false, false)
+    assert left_open([went("user", "Paint"), went("tool", "Editing a"), next, went("user", "In blue"), went("stopped", "Stopped"), went("user", "Next")]) == (false, false)
 }
 
 test "the next turn hears what ended with the engine, and nothing when nothing did" {

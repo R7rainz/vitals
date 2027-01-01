@@ -140,9 +140,10 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
     let (width, margin, tall) = (a.width, a.margin(), a.agent_rows())
     let room = width - 2 * margin
     let beats = if width < HAS_BARS { 0 } else { SIGN }
-    let place = if width < HAS_BARS { 0 } else { std.num.min<u64>(room / 8, 18) }
+    // With two rows each, the second one has room for all of the place.
+    let place = if width < HAS_BARS || tall > 1 { 0 } else { std.num.min<u64>(room / 8, 18) }
     // Name and what it does share what is left.
-    let words = std.u64.saturating_sub(room, beats + place + RIGHT + if beats > 0 { 5 } else { 0 })
+    let words = std.u64.saturating_sub(room, SIGNED + beats + place + RIGHT + if beats > 0 { 2 } else { 0 } + if place > 0 { 3 } else { 0 })
     v.col(width: wide(width), height: wide(a.talk_rows()), clip: true) { mut v =>
         for r in a.top..std.num.min<u64>(a.rows.len(), a.top + a.list_rows()) {
             let row = a.rows[r]
@@ -150,25 +151,33 @@ fn App.draw_overview(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
             let here = x.id == a.cursor
             let said = row_words(x, a.helpers_of(x.id), a.known_at())
             let deep = std.text.repeat("  ", std.num.min<u64>(row.depth, MAX_DEPTH))
-            let name = "$deep${clean(x.name, false)}${if row.folded > 0 { "  +${row.folded}" } else { "" }}"
-            let ink: Ink = if here { .Strong } else { a.name_ink(x) }
+            let name = "${clean(x.name, false)}${if row.folded > 0 { "  +${row.folded}" } else { "" }}"
+            let ink: Ink = if here { .Mark } else { a.name_ink(x) }
+            let sign = a.sign_of(x)
             let quiet: Ink = if x.state == "needs_you" { .Need } else if x.state == "failed" { .Bad } else if here { .Text } else if x.is_busy() { .Quiet } else { .Soft }
             let end: Vec<Piece> = [Piece { text: if beats > 0 { "  " } else { "" } }]
             if beats > 0 { end.append_move(a.list_sign(x, beats)) }
-            let side = a.side_of(x, row.asks)
-            end.push(Piece { text: if beats > 0 { "   ${pad(last_part(project_dir(x)), place)}" } else { "" }, ink: .Soft })
+            let (side, at) = (a.side_of(x, row.asks), a.place_of(x))
+            end.push(Piece { text: if place > 0 { "   ${pad(last_part(at.dir), place)}" } else { "" }, ink: .Path })
             end.push(Piece { text: pad_left(if side.ink is .Soft { time_of(x, a.known_at()) } else { side.text }, RIGHT), ink: side.ink })
-            let first: Vec<Piece> = [a.mark_of(r, here, margin)]
+            let first: Vec<Piece> = [a.mark_of(r, here, margin), Piece { text: "$deep${sign.text} ", ink: sign.ink }]
             if tall == 1 {
                 let names = std.num.min<u64>(words / 2, 30)
-                first.push(Piece { text: pad(name, names), ink })
-                first.push(Piece { text: "  ${pad(said, std.u64.saturating_sub(words, names + 2))}", ink: quiet })
-            } else { first.push(Piece { text: pad(name, words), ink }) }
+                first.push(Piece { text: "${pad(name, std.u64.saturating_sub(names, deep.len()))}  ", ink })
+                first.append_move(now_pieces(x, pad(said, std.u64.saturating_sub(words, names + 2)), quiet))
+            } else { first.push(Piece { text: pad(name, std.u64.saturating_sub(words, deep.len())), ink }) }
             first.append_move(move end)
             a.line(mut v, t, width, false, first)
             v.on_click(Msg.Click { on: .Agent { row: r } })
             if tall > 1 {
-                a.line(mut v, t, width, false, [Piece { text: "${a.edge()}${ui.tokens.fit("$deep$said", room, .Right)}", ink: quiet }])
+                let under: Vec<Piece> = [Piece { text: "${a.edge()}$deep${std.text.repeat(" ", SIGNED)}" }]
+                // The place takes what the words leave, and those keep a third of the row at least.
+                let left = std.u64.saturating_sub(room, deep.len() + SIGNED)
+                let where = if width < HAS_BARS { [] } else { place_pieces(Workplace { away: false, ..at.clone() }, a.user_home, std.u64.saturating_sub(left, std.num.min<u64>(said.str_width(), left / 3) + APART)) }
+                let gap = if where.is_empty() { 0 } else { APART }
+                under.append_move(now_pieces(x, "${pad(said, std.u64.saturating_sub(left, join_text(where).str_width() + gap))}${std.text.repeat(" ", gap)}", quiet))
+                under.append_move(move where)
+                a.line(mut v, t, width, false, under)
                 v.on_click(Msg.Click { on: .Agent { row: r } })
             }
             if tall == 3 { a.line(mut v, t, width, false, []) }

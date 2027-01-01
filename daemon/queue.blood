@@ -15,6 +15,8 @@ pub struct Job {
     pub mode: str = ""
     /// Number of the `changed` event to take back. 0 for an ordinary turn.
     pub undo: u64 = 0
+    /// Only makes the conversation shorter, see shorten.blood. `prompt` is then what the person wants of the summary.
+    pub shortens: bool = false
     /// So far it was only shown as a message. The `user` event is still to come when its turn starts.
     pub late: bool = false
     /// Its number while it waits behind a turn, see `next_note`.
@@ -71,8 +73,9 @@ pub shareable service Queue {
     /// The same for an agent that asks the person something. Only an answer goes on, from them or from `lead`. What other
     /// agents sent leaves the line, because it comes with the answer: see `with_unread`.
     fn finish_asking(agent: str, lead: str) -> Option<Job>;
-    /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`.
-    fn finish_paused(agent: str);
+    /// The same for an agent that waits for an account. What came for it is on record and goes with it: see `sort_mail`. Only a wish to shorten
+    /// the conversation is not, so it is `true` when one of those is dropped.
+    fn finish_paused(agent: str) -> bool;
     /// Somebody pressed Ctrl+C in the chat of `agent`. After one for a message that waits, more of them do nothing until `SPARED_MS` after
     /// that was read or began its own turn.
     fn pressed(agent: str, now: u64) -> Press;
@@ -92,10 +95,24 @@ pub shareable service Queue {
     fn stops_all(agent: str);
     /// Whether something waits for the agent.
     fn has_mail(agent: str) -> bool;
+    /// The same without a wish to shorten the conversation, which is no work.
+    fn has_work(agent: str) -> bool;
     /// The next message for `a`, which has answered and whose engine runs on as `setup`, see `runs_as`. `rest` is that of `a` now without
     /// the mode. The person's comes in any case. One of others only when the engine can take it as it is, else it waits: only the person may
     /// end a command that runs in the background.
     fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job>;
+    /// The process of `agent`, started as `setup`, stays behind its answer from here on, until `leaves`. Whether it may do more than its chat is
+    /// in doubt at first.
+    fn rests(agent: str, setup: str);
+    fn leaves(agent: str);
+    /// Each with its `setup`.
+    fn rested() -> Vec<(str, str)>;
+    /// Puts that in doubt again. `doubts` until each that is in doubt has looked.
+    fn doubt(agent: str);
+    fn doubts() -> bool;
+    /// The number of the doubt about `agent`, 0 for none, and that it is settled. A newer one stays.
+    fn doubt_about(agent: str) -> u64;
+    fn is_sure(agent: str, doubt: u64);
     /// Whether the agent has a turn running or handed over.
     fn is_busy(agent: str) -> bool;
     /// From here on, until `ended`, something of its turn may run, so only the thread of the turn can say that it stopped. `setup` is what the
@@ -142,7 +159,19 @@ struct QueueState {
     reads: Map<str, u64> = Map.new()
     held: Vec<str> = []
     closed: bool = false
+    /// Whose process stays behind an answer, each with what it was started as and the doubt about it, and the newest of those.
+    rested: Map<str, (str, u64)> = Map.new()
+    doubt: u64 = 0
 }
+
+fn QueueState.rests(mut s: QueueState, agent: str, setup: str) {
+    s.doubt += 1
+    let _ = s.rested.insert(agent.clone(), (setup.clone(), s.doubt))
+}
+fn QueueState.doubt(mut s: QueueState, agent: str) { if s.rested.get_cloned(agent) is .Some(r) { s.rests(agent, r.0) } }
+fn QueueState.doubts(s: QueueState) -> bool { s.rested.values().any({ r => r.1 > 0 }) }
+fn QueueState.doubt_about(s: QueueState, agent: str) -> u64 { if s.rested.get_view(agent) is .Some(r) { r.1 } else { 0 } }
+fn QueueState.is_sure(mut s: QueueState, agent: str, doubt: u64) { if s.rested.get_cloned(agent) is .Some(r) && r.1 == doubt { let _ = s.rested.insert(agent.clone(), (r.0.clone(), 0)) } }
 
 /// Whether the person waits for `job`: they sent it, or something of theirs waits behind it.
 priv fn QueueState.is_yours(s: QueueState, job: Job) -> bool {
@@ -186,6 +215,11 @@ fn QueueState.give_back(mut s: QueueState, job: Job) -> bool {
 }
 
 fn QueueState.wait(mut s: QueueState, job: Job) {
+    // Twice is once, with the newest words for it.
+    if job.shortens && s.waiting.find_index({ w => w.agent == job.agent && w.shortens }) is .Some(i) {
+        if !job.prompt.trim().is_empty() { s.waiting[i].prompt = job.prompt.clone() }
+        return
+    }
     s.notes += 1
     s.waiting.push(Job { note_id: s.notes, waited: !s.asking.contains(job.agent), ..job.clone() })
 }
@@ -196,7 +230,8 @@ fn QueueState.next_note(s: QueueState, agent: str, mode: str, setup: str, passed
     for w in s.waiting {
         if w.agent != agent || passed.contains(w.note_id) { continue }
         if may_join(w, mode, yours) { return .Some(w.clone()) }
-        if w.from == "you" { yours = false }
+        // One behind a wish to shorten the conversation costs no work either.
+        if w.from == "you" && !w.shortens { yours = false }
     }
     .None
 }
@@ -205,14 +240,14 @@ fn QueueState.next_note(s: QueueState, agent: str, mode: str, setup: str, passed
 priv fn QueueState.runs_as(s: QueueState, agent: str, setup: str) -> bool { s.begun.get_cloned(agent) is .Some(b) && b == setup }
 
 fn QueueState.person_waits(s: QueueState, agent: str, mode: str, setup: str) -> bool {
-    s.waiting.find({ w => w.agent == agent && w.from == "you" }) is .Some(w) && may_join(w, mode, s.runs_as(agent, setup))
+    s.yours(agent) is .Some(w) && may_join(w, mode, s.runs_as(agent, setup))
 }
 
 /// Whether a turn in `mode` may read `w`. One of another agent when it allows no less. One of the person only when `yours`: they set nothing
 /// differently since the turn began, which they expect to count from here on. Never an answer that Vitals acted on, which has more in its
 /// `note` than what they ran, nor a command such as `/review`, which has to be looked up first.
 priv fn may_join(w: Job, mode: str, yours: bool) -> bool {
-    if w.undo > 0 { return false }
+    if w.undo > 0 || w.shortens { return false }
     if w.from == "you" { return yours && w.mode == mode && w.note == w.ran && !w.prompt.starts_with("/") }
     is_agent(w.from) && vitals.core.stricter(mode, w.mode) == mode
 }
@@ -227,10 +262,13 @@ fn QueueState.was_read(mut s: QueueState, agent: str, note_id: u64, now: u64) ->
     (try s.waiting.remove(i)).ok()
 }
 
-priv fn QueueState.has_yours(s: QueueState, agent: str) -> bool { s.waiting.any({ w => w.agent == agent && w.from == "you" }) }
+/// The person's message that comes first. A wish to shorten the conversation is none: no turn reads it, and none is ended for it.
+priv fn QueueState.yours(s: QueueState, agent: str) -> Option<Job> {
+    if s.waiting.find({ w => w.agent == agent && w.from == "you" && !w.shortens }) is .Some(w) { .Some(w.clone()) } else { .None }
+}
 fn QueueState.wanted(s: QueueState, agent: str) -> u64 {
     if s.spared.get_cloned(agent) != .Some(std.u64.MAX) { return 0 }
-    if s.waiting.find({ w => w.agent == agent && w.from == "you" }) is .Some(w) { w.note_id } else { 0 }
+    if s.yours(agent) is .Some(w) { w.note_id } else { 0 }
 }
 fn QueueState.makes_room(s: QueueState, agent: str) -> bool { s.ending.contains(agent) && s.wanted(agent) > 0 }
 fn QueueState.spares(s: QueueState, agent: str, now: u64) -> bool { s.spared.get_cloned(agent) is .Some(until) && until != std.u64.MAX && now < until }
@@ -239,7 +277,7 @@ fn QueueState.pressed(mut s: QueueState, agent: str, now: u64) -> Press {
     if s.spares(agent, now) { return .Nothing }
     if s.reads.get_cloned(agent) is .Some(until) && now < until { return .Reads }
     // Also a second time, so that no press is lost while the turn has not ended.
-    if s.has_yours(agent) {
+    if s.yours(agent) is .Some(_) {
         let _ = s.spared.insert(agent.clone(), std.u64.MAX)
         return .Now
     }
@@ -263,7 +301,8 @@ priv fn QueueState.is_read(mut s: QueueState, job: Job, now: u64) { if job.from 
 
 fn QueueState.next_behind(mut s: QueueState, a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> {
     let asks = a.is_asking()
-    let at = s.waiting.find_index { w => w.agent == a.id && (w.from == "you" || ((!asks || w.from == a.parent) && with_mode(vitals.core.stricter(a.mode, w.mode), rest) == setup)) }
+    // An engine that is there cannot shorten its own conversation, so that waits until it is gone.
+    let at = s.waiting.find_index { w => w.agent == a.id && !w.shortens && (w.from == "you" || ((!asks || w.from == a.parent) && with_mode(vitals.core.stricter(a.mode, w.mode), rest) == setup)) }
     let next = if at is .Some(i) { (try s.waiting.remove(i)).ok() } else { Option<Job>.None }
     // As in `finish_asking`: it comes with the answer.
     if asks { s.waiting = s.waiting.filter { w => w.agent != a.id || w.from == "you" } }
@@ -319,6 +358,13 @@ pub layer Queue.Live: Queue {
     fn free(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.free(agent) }) }
     fn asks_person(agent: str) { if std.sync.Shared.with_mutex(state, { mut s => s.asks_person(agent) }) { let _ = line.try_send(true) } }
     fn goes_on(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.goes_on(agent) }) }
+    fn rests(agent: str, setup: str) { std.sync.Shared.with_mutex(state, { mut s => s.rests(agent, setup) }) }
+    fn leaves(agent: str) { let _ = std.sync.Shared.with_mutex(state, { mut s => s.rested.remove(agent) }) }
+    fn rested() -> Vec<(str, str)> { std.sync.Shared.with_mutex(state, { s => [(agent.clone(), r.0.clone()) for (agent, r) in s.rested.entries()] }) }
+    fn doubt(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.doubt(agent) }) }
+    fn doubts() -> bool { std.sync.Shared.with_mutex(state, { s => s.doubts() }) }
+    fn doubt_about(agent: str) -> u64 { std.sync.Shared.with_mutex(state, { s => s.doubt_about(agent) }) }
+    fn is_sure(agent: str, doubt: u64) { std.sync.Shared.with_mutex(state, { mut s => s.is_sure(agent, doubt) }) }
     fn limit(slots: u64) { std.sync.Shared.with_mutex(state, { mut s => s.slots = slots }) }
     fn give_back(job: Job) -> bool {
         let back = std.sync.Shared.with_mutex(state, { mut s => s.give_back(job) })
@@ -335,7 +381,7 @@ pub layer Queue.Live: Queue {
         std.sync.Shared.with_mutex(state, { mut s =>
             let yours = s.wanted(agent) > 0
             for i in 0..s.waiting.len() {
-                if s.waiting[i].agent == agent && (!yours || s.waiting[i].from == "you") { return (try s.waiting.remove(i)).ok() }
+                if s.waiting[i].agent == agent && (!yours || (s.waiting[i].from == "you" && !s.waiting[i].shortens)) { return (try s.waiting.remove(i)).ok() }
             }
             let _ = s.busy.remove(agent)
             s.needs_no_room(agent)
@@ -361,11 +407,13 @@ pub layer Queue.Live: Queue {
         })
     }
 
-    fn finish_paused(agent: str) {
+    fn finish_paused(agent: str) -> bool {
         std.sync.Shared.with_mutex(state, { mut s =>
+            let drops = s.waiting.any { j => j.agent == agent && j.shortens }
             s.waiting = s.waiting.filter { j => j.agent != agent }
             let _ = s.busy.remove(agent)
             s.needs_no_room(agent)
+            drops
         })
     }
 
@@ -382,6 +430,7 @@ pub layer Queue.Live: Queue {
         })
     }
     fn has_mail(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.waiting.any({ w => w.agent == agent }) }) }
+    fn has_work(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.waiting.any({ w => w.agent == agent && !w.shortens }) }) }
     fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.next_behind(a, setup, rest) }) }
     fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }
     fn begins(agent: str, setup: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.begun.insert(agent.clone(), setup.clone()) }) }

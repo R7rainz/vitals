@@ -43,10 +43,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **With `-p` Claude Code never asks whether a folder is trusted, and it takes settings that appear while it works.** We passed
   `--setting-sources project` for everybody. With 2.1.358 and our arguments only `.claude/settings.json` acted. `settings.local.json`,
   `.mcp.json`, agents, skills, commands, plugins, rules, styles and notes ran nothing. Run `tests/real_trust.py` for every new version.
+- **A hook cannot hold Claude Code back for sure.** One that ends with 2 stops every step. When it cannot start, ends with 1, is killed or runs out of
+  time, the step runs, and a trusted project switches it off with `disableAllHooks` or `CLAUDE_CODE_SHELL_PREFIX`. To take rights away, end the process:
+  its commands lead groups of their own, so they run on and still write into their files (`cut_from_commands`). Tried with 2.1.358, and `tests/real_trust.py` tries it again.
 - **`--bare` looks ideal but ignores subscription logins.** It only accepts API keys.
 - **`total_cost_usd` and `modelUsage` count from the start of the conversation,** also after `--resume`, `--fork-session` and in a copied file. We
   took them for those of the process, and seven turns were booked fourfold. The total before is the last `cost-state` line of the conversation's
-  file, see `cost_before`. A turn that is killed leaves none. `usage` counts only the turn. Run `tests/real_cost.py` for every new version.
+  file, see `spent_before`. A turn that is killed leaves none. `usage` counts only the turn. Run `tests/real_cost.py` for every new version.
 - **`rate_limit_event` lines carry how full each limit window is.** Use them to switch account early.
 - **A failed turn has a code: `error` on its `assistant` line, `api_error_status` on `result`.** We looked for words such as
   "authentication" in the sentence instead, and a failure about `docs/authentication.md` stopped every chat.
@@ -99,6 +102,13 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Follow Claude's own guides, and read the page of the exact model**: platform.claude.com/docs, "Prompting best practices".
   Add a rule only for a behaviour you have seen. Old habits such as "CRITICAL: you MUST" make current models worse.
 
+- **"Or start a helper for it" beside a new message changed nothing, "call start_helper for it now, or one of the two would wait" did** (Haiku, one run each).
+  The second request was then done after 14 s, not 74. Name the tool, the moment and the reason, and compare with `tests/real_hand_off.py`.
+  No wording of three made Haiku split a job of two or three small parts, nor the one we tried with Sonnet: it finds the files too small.
+- **"Compare it on real files" made a test agent read texts nearby that were not ours**, and which ones could not be told later, because the transcript was
+  deleted with the test. A trial with a real model brings its own samples and names their folder in the task, or the model picks real files. Give it an
+  empty `TMPDIR`, and print each step that left its folder before you clean up.
+
 ## Telling the truth about agents
 
 - **Our own tool said "agent finished" two seconds after it started, with 0 of 7 tasks done.** Vitals reports a turn as
@@ -125,6 +135,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   begins at 0 or 1. Keep it the only way in.
 - **A killed daemon left its engine working.** Only the noisy ones died, from writing to a closed pipe. Test with a quiet
   engine too. A child should watch something that closes when its parent dies.
+- **Vitals ended five times without a word, and we looked for the fault in new code.** `kill_daemon` in `tests/tui_test.py` ends whatever listens on its port,
+  and somebody else had picked the same `VITALS_TEST_PORT`. Leave it unset for the app tests, which find a free one, and agree on one for every other run.
 - **`pgrep` for a common command finds other people's.** A test waited for `sleep 20`, found a stranger's, and went on too
   early. Use a value nobody else would pick.
 
@@ -167,6 +179,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 
 - **`git rerere` can solve a clash with lines from a third branch.** Worktrees share what it remembers, and a merge of two branches got code
   that was in neither. Read every file it says it resolved, and compare it with both sides before you commit.
+- **A test run ended the Vitals of another helper, without a word to either.** `tests/tui_test.py` got a port that somebody else used, and it ends every Vitals on its
+  port before and after each test. Give it no port, then it finds a free one. A 401 in it means that the port belongs to somebody else.
 - **Three pull requests in a row were red for things a run here would have shown.** Only the tests near the change had run: a new command was missing
   in the guide, and app tests still expected the old behaviour. Before a push, run `site`, `tui`, `api`, `daemon`, `install` and `update` in `tests/` too.
 
@@ -190,6 +204,21 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   (SIGSTOP) left halted commands behind when Vitals was killed, because the runner was gone too. Listening for SIGHUP in the runner did
   not cure it. Kill Vitals in the middle of a stop before you trust such a change.
 
+## The website
+
+- **A still picture of light with a clear ground weighed ten times as much** (526 KB, not 47 KB as WebP), because every faint glow is stored a second time.
+  Take it on black and lay it on the page with `mix-blend-mode: screen`.
+- **A test that scrolled while the V opened found a fault that no visitor sees**, and two repairs were made for it. A test of the scene moves the page only
+  as the page moves itself. When a test and a picture disagree, find out which of them is wrong before you repair.
+- **WebKit's `screenshot()` leaves out the depth of `matrix3d`, its screen does not.** Panels in it were too narrow, with their edges beside them, and a
+  repair was made for a fault of the picture. Film the page (`recordVideo`) and look at a frame before you believe such a picture. See `plate` in `lens.ts`.
+- **A film of the app that asked tmux for the screen again and again caught 4 of 14 pictures a second**, and the wave jerked. Let `tmux pipe-pane` write down all
+  that the app puts out, with the time of each piece, and give it to a second terminal afterwards, as slowly as it takes.
+- **A wait that was played faster made the wave of the app race.** All waves share one clock of 1.15 seconds, so cut whole waves out of a wait instead,
+  and only where nothing else changes. Better still, let the made-up work take less time.
+- **A CSS gradient close to black shows its steps as lines, and a tinted one shows coloured rings.** Each colour is rounded by itself. Keep it white on
+  pure black, with a dot pattern between the steps: `docs/site/light.py`. Look at it with the contrast turned up nine times.
+
 ## Starting and closing
 
 - **The first drawing is not the first thing that happens.** A question to the terminal hung on `a.now == 0`, but an event sets the clock before the
@@ -205,8 +234,14 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Git believes a folder about which project it belongs to.** A `.git` file, a link or a `commondir` can name anybody's project, and the
   saved check of that project then ran in the stranger's folder. Ask `vitals.core.project_at`, which also asks the project.
 
+- **A switch to fewer rights missed every process that was about to begin or had just answered.** Each place read the mode at its own time. Let the
+  work begin with one event under the lock of the switch (`take_mode`), and try the switch in every wait before and after a turn: the save, the check, the repair.
+
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
+
+- **A test that failed work is not sent back passed while none was sent back at all.** Beside each test that something does not happen, have one
+  with the same steps where it does. Try a first turn too: until its `session` event the record of an agent has no session and no login.
 
 - **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
   the screen, or let the test fail once on purpose.
@@ -251,3 +286,28 @@ start one.
   program, which 20 lines of C show too. What needs much memory for a moment belongs in a short process of its own, as `vitals files` does it.
 - **After any `!` the person's messages no longer reached the turn that ran.** The output went into `Job.note`, and a job with a note never joins a
   turn, a rule made for something else. Before you fill a field that is already there, read everything that decides by it.
+- **`/compact` ended with `success` and had done nothing.** Claude Code ignores it with `--disable-slash-commands`, and says the same in an empty chat. Only
+  a `compact_boundary` line proves it. A text that was added to an empty field then passed for that proof, and a test for "it did nothing" caught it.
+- **`/compact` made "Done." the whole memory of an agent, and in one project it was another command.** Claude Code takes any reply for a summary, and a
+  project's own `compact` comes before its own. Ask for something that only the right answer has, and give a run no more settings than it needs.
+- **A stop in the very moment of a swap made the chat say the opposite of the truth.** The new conversation counted by one event or file, and "it was shortened"
+  came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.
+- **Two windows that became a new version together lost one of their texts.** `drafts.json` had one text for a chat and one for all new ones, and only the
+  memory of each window told them apart. What a program hands on to the next one goes where nobody else writes. Test it with two that both have something.
+- **A new window had the unsent text of one that was still open.** `drafts.json` was made for a window that is gone, and nobody asked whether it is. A lone
+  letter in a box, once in 85 runs, was the only sign. Before you read what another process left, ask whether it still has it: with a lock, not a pid.
+- **A text on the disk was gone although its window had saved it and lost nothing itself.** Another window on the same chat sent its own, which cleared the
+  one place both wrote to, and the first had no reason to write again. In a file of several writers each has a place of its own, and takes away only what
+  it put there. Test it with one that stands still while the other one goes on.
+- **A commit went in with a failing test: `blood test | tail -4 && git commit`.** A pipe ends as its last command does, and `tail` always succeeds.
+  Write `set -o pipefail` first. And run a new test once without the repair: one that looked right passed there too, as the state it checked was the
+  same either way.
+- **A Stop swallowed a message of the person.** "The chat counts as stopped, so start nothing" was meant for the turn that was stopped, and met the next one
+  in the line too. A state says how the last turn ended, not which one it was. Before a job is dropped because of it, ask whose end that was, and test
+  it with two jobs.
+- **Two windows that saved in the same moment still lost a text, with a lock around it.** After 300 ms without the lock a window wrote anyway, and on a busy
+  disk that is soon over. The first cure then waited at every key. Who does not get a lock keeps what it has, comes back later without waiting, and gives up
+  on one that stands still. Test each of these with the lock held by the test itself, and type meanwhile.
+- **The place of an agent was wrong after a plain `cd`.** We took it that every command starts in the agent's folder. In Claude Code a `cd` stays, but only
+  within the project and after a command that went well. How another program behaves is no matter of thought: run it against a made-up model, and make its
+  real answers the test.

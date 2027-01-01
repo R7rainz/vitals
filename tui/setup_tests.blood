@@ -20,11 +20,28 @@ test "Shift+Tab goes through the modes at once, and sends only where it stops" {
     assert app.calls.len() == 2 && app.calls[0] == Call.SetUp { id: "a", body: "{\"mode\":\"ask\"}" } && app.calls[1] is .Prompt { .. }
 }
 
-test "while a turn runs the app says from when a mode counts" {
+test "the last row says in which mode a turn ends that runs, and which one comes then" {
     let app = writing_to("a")
-    app.agents[0].state = "working"
+    app.agents[0].turn_mode = "auto"
+    for (state, answered, mode, words) in [
+        ("working", false, "auto", "auto"), ("working", false, "plan", "auto, then plan"), ("queued", false, "ask", "ask"), ("idle", false, "plan", "plan"),
+        ("working", true, "plan", "plan"), ("stopped", false, "ask", "ask"),
+    ] {
+        app.agents[0].state = state.clone()
+        app.agents[0].answered = answered
+        app.agents[0].mode = mode.clone()
+        assert app.mode_words() == words
+        for width in [40u16, 80, 120] { assert picture(mut app, width, false).contains(" $words ") }
+    }
+    // While it waits for a yes to a step, its turn runs. An older Vitals did not write in which mode.
+    app.agents[0] = vitals.core.Agent { asks_step: true, turn_mode: "ask", ..some_agent("a", "needs_you") }
+    assert app.mode_words() == "ask, then auto"
+    app.agents[0].turn_mode = ""
+    assert app.mode_words() == "auto"
+    // At once, before the daemon has heard of it.
+    app.agents[0] = vitals.core.Agent { turn_mode: "auto", ..some_agent("a", "working") }
     let _ = app.on_key(terminal.KEY_TAB, terminal.MOD_SHIFT)
-    assert app.note == "Mode plan: it reads and shows you a plan, and changes nothing, from your next message. What runs now ends as it began"
+    assert app.note.is_empty() && picture(mut app, 80, false).contains(" auto, then plan ")
 }
 
 test "a new chat starts in the usual mode or the one picked for it, and an unknown word changes nothing" {
@@ -169,12 +186,12 @@ test "a question longer than the screen starts at its top, Enter reads on, and o
     has_said(mut app, [asked(4, "Save this?\n${std.text.repeat("> a line\n", 45)}Answer yes to save it.", "{\"delete\":\"x\"}")])
     let first = picture(mut app, 80, false)
     // It says that this is not all of it, and how to answer, before anybody presses a key.
-    assert first.contains("Save this?") && first.contains("more lines of this question. y reads on")
+    assert first.contains("Save this?") && first.contains("more lines. y reads on")
     app.calls.clear()
     press(mut app, "i")
     let left = app.rows_unread()
     let second = picture(mut app, 80, false)
-    assert second.contains("↓ $left more lines of this question. Enter reads on") && second.contains("Answer yes to save it.")
+    assert second.contains("↓ $left more lines. Enter reads on") && second.contains("Answer yes to save it.")
     // Enter alone reads on too, and answers nothing.
     enter(mut app)
     let _ = picture(mut app, 80, false)
@@ -189,7 +206,7 @@ test "a question longer than the screen starts at its top, Enter reads on, and o
     assert app.calls.is_empty()
     app.reader.to_start()
     // A small window has no row for it, so it stands in the box.
-    assert picture_of(mut app, 56, 14).contains("more lines of this question. Enter reads on")
+    assert picture_of(mut app, 56, 14).contains("more lines. Enter reads on")
     let _ = picture(mut app, 80, false)
     app.reader.to_start()
     app.read_from_start = 0
@@ -208,7 +225,7 @@ test "a question longer than the screen starts at its top, Enter reads on, and o
         enter(mut app)
         tries += 1
     }
-    assert tries < 5 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
+    assert app.rows_unread() == 0 && tries < 6 && app.calls == [Call.Prompt { id: "b", text: "yes", question: 4, mode: "auto" }]
 }
 
 /// One press of a key at `ms`, in a terminal that does not tell a repeated one unless `repeats`. A drawing follows, as in the app.

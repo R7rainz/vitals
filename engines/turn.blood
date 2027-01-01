@@ -22,12 +22,17 @@ pub struct Turn {
     pub role: str = ""
     pub model: str = ""
     pub effort: str = ""
+    /// The model whose window was reported or asked for in this chat, and that window, 0 when nobody knows.
+    pub counted: str = ""
+    pub window: u64 = 0
     /// See `core/mode.blood`.
     pub mode: str = "auto"
     pub home: str
     pub port: u64 = 0
     /// The project's check command. When set, the runner runs only this and prints one `check` event.
     pub check: str = ""
+    /// Only makes the conversation shorter. `prompt` is then what the person wants of the summary, mostly nothing.
+    pub shortens: bool = false
     /// Longest that command may take.
     pub check_seconds: u64 = 600
 }
@@ -38,6 +43,8 @@ fn Turn.goes_on_with(t: Turn, account: str) -> bool { !t.session.is_empty() && t
 /// How one engine's attempt at a turn ended.
 pub enum Ending {
     Done
+    /// A summary can take the place of the conversation. It does so with this event, see `shortened`.
+    Shortened(vitals.core.Event)
     Failed(str)
     /// This account cannot serve now. `until` is Unix seconds, or 0 when unknown or when only the person can fix it. `window`
     /// names the limit when it is one of single models.

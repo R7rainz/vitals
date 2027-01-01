@@ -110,6 +110,55 @@ test "after a stop somebody asked for, what agents sent comes once with the next
     }
 }
 
+test "results of helpers whose turn ended before it began come with the next one, and nothing else of a turn that the person stopped" {
+    let report = "From helpers, not from the person:\nDone"
+    for (end, sees) in [(ended(""), true), (past("error", "Failed"), true), (past("done", "Finished"), false)] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("say", "Blue"), past("done", "Finished"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, end.clone(), past("user", "Next")]
+        let told = with_unread("Next", events)
+        assert told.contains(report) == sees && told.ends_with("Next") && !told.contains("Paint")
+        for e in [past("say", "Good"), past("done", "Finished"), past("user", "And then")] { events.push(e.clone()) }
+        assert with_unread("And then", events) == "And then"
+    }
+    // Its engine had begun, so it stands in that conversation.
+    let begun: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, past("session", ""), ended(""), past("user", "Next")]
+    assert with_unread("Next", begun) == "Next"
+    // Unless it failed: nobody knows how far it had come, and nobody sends a report again.
+    assert with_unread("Next", [begun[0].clone(), begun[1].clone(), past("error", "Failed"), past("user", "Next")]).contains(report)
+    for who in ["you", "b1"] { assert with_unread("Next", [vitals.core.Event { why: who.clone(), ..past("user", "Done") }, ended(""), past("user", "Next")]) == "Next" }
+}
+
+test "a report whose turn was stopped before it began comes later, also when a prompt of the person already stood behind it" {
+    let fine: Vec<vitals.core.Event> = [past("session", ""), past("say", "Good"), past("done", "Finished")]
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([ended("")], true), ([past("error", "Failed")], true), ([past("session", ""), ended("")], false), (fine.clone(), false), ([past("done", "Finished")], false),
+    ]
+    for (first, sees) in cases {
+        let events: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, past("user", "Milk")]
+        for e in first { events.push(e.clone()) }
+        for e in fine { events.push(e.clone()) }
+        events.push(past("user", "Next"))
+        let told = with_unread("Next", events)
+        assert told.contains("From helpers, not from the person:\nDone") == sees && told.contains("Milk") == false
+        for e in fine { events.push(e.clone()) }
+        events.push(past("user", "And then"))
+        assert with_unread("And then", events) == "And then"
+    }
+}
+
+test "a report that came along with the person's message after a stop starts no turn of its own" {
+    let report = waits("Done", "helpers")
+    let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([past("user", "Paint"), waits("Milk", "you"), ended(""), report.clone(), begun.clone(), past("say", "Good"), past("done", "Finished")], true),
+        ([past("user", "Paint"), waits("Milk", "you"), report.clone(), past("done", "Finished"), begun.clone(), past("done", "Finished")], false),
+        ([past("user", "Paint"), past("done", "Finished"), past("user", "Milk"), report.clone(), past("done", "Finished")], false),
+        ([past("user", "Paint"), ended(""), report.clone()], false),
+        // Nobody knows where it is, so it is told.
+        ([past("user", "Paint"), past("done", "Finished")], false),
+    ]
+    for (events, came) in cases { assert came_along(events, "Done") == came }
+}
+
 test "work that was finished before the cut is not asked for again" {
     let told = resume_prompt([past("user", "Paint"), past("done", "Finished"), waits("Milk", "you"), ended(CUT_OFF)])
     assert told.contains("Milk") && !told.contains("Paint")
@@ -156,6 +205,13 @@ test "a request whose turn got nowhere goes along with the next ones, in order, 
     }
     // The person ended it for good, or was told to send it again.
     for end in [ended(""), past("error", "Failed")] { assert with_unread("Next", [past("user", "Paint"), end.clone(), past("user", "Next")]) == "Next" }
+    // But what was put aside for a request that failed stands in no message they send again, however often that fails.
+    let failing: Vec<vitals.core.Event> = [past("user", "Paint"), ended(next), past("user", "In blue"), past("session", ""), past("error", "Failed"), past("user", "Again")]
+    assert repeated("Again", failing) == "Paint"
+    for e in [past("session", ""), past("error", "Failed"), past("user", "Now")] { failing.push(e.clone()) }
+    assert repeated("Now", failing) == "Paint"
+    for e in [past("say", "Done"), past("error", "Failed"), past("user", "Next")] { failing.push(e.clone()) }
+    assert with_unread("Next", failing) == "Next"
     // The task of a helper keeps saying whose it is.
     let task = vitals.core.Event { why: "a1", ..past("user", "Paint") }
     let told = with_unread("In blue", [task, ended(next), past("user", "In blue")])
@@ -209,6 +265,45 @@ test "a stop while it waits for an account leaves the person's words for the nex
     // Sent again by hand, it is not told twice.
     let again: Vec<vitals.core.Event> = [past("user", "Paint"), rest.clone(), waits("Milk", "you"), ended(""), past("user", "Milk")]
     assert with_unread("Milk", again) == "Milk"
+}
+
+test "what waited when Vitals was killed between two turns can go on, and nothing else that rests" {
+    let milk = waits("Milk", "you")
+    let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
+    let cases: Vec<(Vec<vitals.core.Event>, str)> = [
+        ([past("user", "Paint"), milk.clone(), past("done", "Finished")], "your last message"),
+        ([past("user", "Paint"), milk.clone(), past("error", "Failed")], "your last message"),
+        ([past("user", "Paint"), milk.clone(), ended(vitals.core.NEXT)], "your last message"),
+        ([past("user", "Paint"), waits("Eggs", "you"), milk.clone(), past("done", "Finished"), vitals.core.Event { call: "1", ..past("user", "Eggs") }, past("done", "Finished")], "your last message"),
+        ([past("user", "Paint"), waits("Milk", "b1"), past("done", "Finished")], "what other agents sent"),
+        ([past("user", "Paint"), past("say", "Done"), past("done", "Finished")], ""),
+        ([past("user", "Paint"), milk.clone(), past("read", "Milk"), past("done", "Finished")], ""),
+        ([past("user", "Paint"), milk.clone(), past("done", "Finished"), begun, past("done", "Finished")], ""),
+        // It goes along with the next prompt.
+        ([past("user", "Paint"), waits("Milk", "b1"), ended("")], ""),
+    ]
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        provide { vitals.core.Hub.Live(home, []), Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for i in 0..cases.len() {
+                vitals.core.Hub.add(vitals.core.Agent { id: "a$i", name: "A", dir: home.clone() })?
+                for e in cases[i].0 { let _ = vitals.core.Hub.record(vitals.core.Event { agent: "a$i", ..e.clone() })? }
+            }
+            // The second start finds nothing new.
+            for _ in 0..2 { mark_cut_off() }
+            for i in 0..cases.len() {
+                let .Some(a) = vitals.core.Hub.find("a$i") else { assert false; continue }
+                assert a.cut_off == !cases[i].1.is_empty() && (!a.cut_off || a.doing == "Vitals stopped before it read ${cases[i].1}. It can go on from here.")
+                let all = mail_events(home, a.id, 200)
+                assert all.filter({ e => e.kind == "stopped" && e.why == CUT_OFF }).len() == if a.cut_off { 1 } else { 0 }
+                if !a.cut_off { continue }
+                let _ = vitals.core.Hub.record(vitals.core.Event { agent: a.id.clone(), ..past("user", vitals.core.GO_ON) })?
+                assert resume_prompt(resume_events(home, a.id)).split("Milk").len() == 2
+            }
+        }
+    }
 }
 
 /// Any mix of events, the same one for the same `seed`. Few different texts, so that a prompt often is one that waited.

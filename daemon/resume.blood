@@ -13,6 +13,7 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
+        if a.will_shorten && a.doing != vitals.engines.SHORTENING { note_not_shortened("Vitals ended before it came to that. Send /compact again", a) }
         // It had not started, and still waits for others.
         if !a.after.is_empty() || a.paused { continue }
         let before = turn_start(home, a)
@@ -24,14 +25,21 @@ pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             if now != before { publish_own_change(a, before, now, last_start(home, a.id), CUT_OFF) }
             note_turn(home, a, "")
         }
+        let rests = !a.is_busy() && a.state != "needs_you"
         // Nothing it could have been cut off from.
-        if !a.is_busy() && a.state != "needs_you" { continue }
+        if rests && a.unread == 0 { continue }
         let events = mail_events(home, a.id, 200)
+        if rests {
+            // Its turn was over, and Vitals ended before the next one began with what waited for that.
+            let next = sort_mail(events).waiting
+            if !next.is_empty() { cut_off(a.id, "Vitals stopped before it read ${if next.any({ w => w.1 == "you" }) { "your last message" } else { "what other agents sent" }}. It can go on from here.") }
+            continue
+        }
         let waiting = unread(events)
-        if a.is_busy() && a.doing == UNDOING {
-            let how = if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
+        if a.is_busy() && (a.doing == UNDOING || a.doing == vitals.engines.SHORTENING) {
+            let how = if a.doing != UNDOING { not_shortened("Vitals stopped", a).text } else if before.is_empty() { "The undo did not happen, because Vitals stopped. Press it again." } else { "The undo was cut off half way. Undo its last change first, then press it again." }
             // With a message waiting it can go on, but only with that: see `resume_prompt`.
-            if waiting.is_empty() { tell(a.id, "error", how) } else { cut_off(a.id, "$how Your last message is kept, and it can go on with that.") }
+            if waiting.is_empty() { publish(vitals.core.Event { agent: a.id.clone(), detail: if a.doing == UNDOING { "" } else { vitals.core.SHORTENED }, ..failed_with(how) }) } else { cut_off(a.id, "$how${dot(how)} Your last message is kept, and it can go on with that.") }
             continue
         }
         // It had answered, so there is nothing to go on with. A message that came in that moment is.
@@ -98,6 +106,7 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
     let why = "You were cut off in the middle of this work, because Vitals or the computer stopped."
     for e in events {
         seen += 1
+        if ends_short(e) { continue }
         match e.kind {
             // Cut off twice: the request is still the first one, and the steps add up.
             "user" => {
@@ -132,8 +141,8 @@ pub fn resume_prompt(events: Vec<vitals.core.Event>) -> str {
                 room = false
             }
             "need" => if e.why == vitals.core.NO_ACCOUNT { why = "You could not go on with this work until now, because no account was free." }
-            // The person wanted it taken back. The old request would redo it.
-            "status" => if e.text == UNDOING {
+            // The person wanted it taken back. The old request would redo it. A conversation is shortened when its work is over, or put aside.
+            "status" => if e.text == UNDOING || begins_short(e) && !room {
                 requests = []
                 steps = []
             }
@@ -180,7 +189,8 @@ fn with_unread_as(prompt: str, events: Vec<vitals.core.Event>, full: str -> str)
     let due: Vec<str> = []
     let theirs = false
     for (text, from, mode) in m.due {
-        let request = m.asked.contains((text.clone(), from.clone(), mode.clone()))
+        // What helpers did is no task, whatever turn it came with.
+        let request = from != "helpers" && m.asked.contains((text.clone(), from.clone(), mode.clone()))
         let words = if request { full(text) } else { text.clone() }
         theirs = theirs || (request && from == "you")
         due.push(if from == "you" { words } else if request { "Your task, from $from and not from the person:\n$words" } else { "From $from, not from the person:\n$words" })
@@ -207,7 +217,7 @@ priv fn mail_part(e: vitals.core.Event, mut works: str) -> Option<vitals.core.Ev
         works = kind.clone()
         return .Some(vitals.core.Event { kind, seq: e.seq })
     }
-    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error") { return .None }
+    if !(e.kind is "user" | "message" | "read" | "need" | "paused" | "done" | "stopped" | "error") && !begins_short(e) { return .None }
     works = ""
     .Some(e.clone())
 }
@@ -224,13 +234,13 @@ priv fn resume_events(home: str, id: str) -> Vec<vitals.core.Event> needs { std.
             begun = vitals.core.is_go_on(e)
             return .None
         }
-        if edge && e.kind is "stopped" | "error" | "paused" | "done" | "user" {
+        if edge && !ends_short(e) && e.kind is "stopped" | "error" | "paused" | "done" | "user" {
             old = !(e.kind == "stopped" && e.why == vitals.core.NEXT)
             edge = false
         }
         if old { return mail_part(e, mut works) }
-        old = e.kind == "done" || (e.kind == "status" && e.text == UNDOING)
-        if e.kind == "user" && !vitals.core.is_go_on(e) { edge = true }
+        old = (e.kind == "done" && !ends_short(e)) || (e.kind == "status" && e.text == UNDOING)
+        if e.kind == "user" && !vitals.core.is_go_on(e) || begins_short(e) { edge = true }
         match e.kind {
             "result" => .None
             // Its input can be a whole file.
@@ -238,6 +248,14 @@ priv fn resume_events(home: str, id: str) -> Vec<vitals.core.Event> needs { std.
             _ => .Some(e.clone())
         }
     }) ?? []
+}
+
+/// Whether the agent got this report of its helpers with a prompt already, although it still stands in the line: it came just after a Stop had
+/// cleared that, and a message of the person went first.
+fn came_along(events: Vec<vitals.core.Event>, report: str) -> bool {
+    let m = sort_mail(events)
+    let waits = m.waiting.any({ w => w.0 == report }) || m.left.any({ w => w.0 == report })
+    !waits && events.any({ e => e.why == "helpers" && e.mail() == .Some(report.clone()) })
 }
 
 /// Whether something of the person's is among what the agent has not read.
@@ -263,7 +281,7 @@ priv struct Mail {
     left: Vec<(str, str, str)>
     /// What the newest turn has to be told besides its prompt.
     due: Vec<(str, str, str)>
-    /// Given to the newest turn, whose engine has not shown a sign of life yet.
+    /// Given to the newest turn, or to two whose prompts came at once, while no engine has shown a sign of life yet.
     given: Vec<(str, str, str)>
     /// Everything the newest turn was told, with its own request, until its engine has done or said something.
     told: Vec<(str, str, str)> = []
@@ -303,9 +321,15 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // Nor its request, when the person did not end it for good. An engine that had begun may have read that: said twice is better
                 // than lost.
                 let told = std.mem.take(mut m.told)
-                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF) && !told.is_empty()
+                // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too. Nor does
+                // anybody send the results of helpers again.
+                if e.kind == "error" && m.asked.len() > 0 {
+                    let own = m.asked[m.asked.len() - 1].clone()
+                    told = told.filter { w => w != own || w.1 == "helpers" }
+                }
+                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error") && !told.is_empty()
                 if unheard { m.given = move told }
-                room = e.why == vitals.core.NEXT || unheard
+                if !ends_short(e) { room = e.why == vitals.core.NEXT || unheard }
                 m.given.append_cloned(m.left)
                 m.left = std.mem.take(mut m.given)
             }
@@ -314,7 +338,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 m.waiting.append_move(std.mem.take(mut m.held))
                 m.given = []
                 asks = true
-            } else {
+            } else if !ends_short(e) {
+                m.given = []
                 m.told = []
                 m.asked = []
                 room = false
@@ -323,6 +348,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         }
         match e.kind {
             "need" => asks = !pauses
+            // From here on the line takes messages again, as in any turn.
+            "status" => if begins_short(e) { m.stopped = false }
             "message" => if e.mail() is .Some(text) {
                 let mail = (vitals.core.told(text, e.detail), e.why.clone(), e.mode.clone())
                 // One that came to a stopped agent just before its turn was over starts none.
@@ -357,11 +384,15 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 } else {
                     if !room { m.asked = [] }
                     m.asked.push(own.clone())
-                    m.told = m.left.clone()
+                    m.told = m.given.clone()
+                    m.told.append_cloned(m.left)
                     m.told.push(own)
                 }
                 room = false
-                m.given = std.mem.take(mut m.left)
+                // What is still in it belongs to a prompt just before this one, whose turn has not begun.
+                m.given.append_move(std.mem.take(mut m.left))
+                // The person may stop this turn before it begins, but not what the helpers did. That is reported only once.
+                if e.why == "helpers" && !vitals.core.is_go_on(e) { m.given.push((vitals.core.told(e.text, e.detail), e.why.clone(), e.mode.clone())) }
                 for i in 0..m.waiting.len() { if m.waiting[i].0 == said { let _ = try m.waiting.remove(i); break } }
                 m.held = if asks { m.waiting.filter { w => w.1 != "you" } } else { [] }
                 if asks { m.waiting = m.waiting.filter { w => w.1 == "you" } }

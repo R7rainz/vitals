@@ -12,6 +12,13 @@ pub struct Agent {
     pub origin_at: str = ""
     /// Folder the agent works in.
     pub dir: str
+    /// Where it really works now when that is not `dir`: the top folder of another Git project or copy. And how many commands in a row have run
+    /// in `dir` since. See place.blood.
+    pub at: str = ""
+    pub back: u64 = 0
+    /// The step that led there, and where it worked before, in case the person says no to that step.
+    pub moved_by: str = ""
+    pub left: str = ""
     /// The agent that started this one, or empty when a person did.
     pub parent: str = ""
     /// `idle`, `queued`, `working`, `needs_you`, `failed` or `stopped`.
@@ -44,10 +51,19 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
+    /// What it did for its parent before its newest turn and the parent has not heard of, see owed.blood.
+    pub unheard: Vec<Piece> = []
+    /// In which turn of its lead that asked for the work it has or had last, by `turns` there. What one turn asked for is reported together.
+    pub asked_in: u64 = 0
+    /// Number of the event with which its lead joined in a turn that somebody else had begun, else 0. What it said before that is not for the lead.
+    pub joined: u64 = 0
     /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
     pub mixed: bool = false
     /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
     pub unattended: u64 = 0
+    /// Messages that were shown as waiting and that no turn has read or begun with. It may be too many, but is never too few: whoever needs
+    /// to know looks into the history then, and only then.
+    pub unread: u64 = 0
     /// Helpers it waits for before it starts.
     pub after: Vec<str> = []
     /// Who closed it: `you` or its lead. Empty while it is open. A closed one is in no list, and keeps everything it has.
@@ -69,6 +85,8 @@ pub struct Agent {
     pub behind_from: u64 = 0
     /// Whether it has answered and only those still run. Its `state` stays as it was, because its engine is there and takes messages.
     pub answered: bool = false
+    /// Whether it was stopped like that. Then only those commands ended early, and its work is done all the same.
+    pub was_done: bool = false
     /// Whether the last changes are proved: `proved`, `not_proved`, `no_check`, `unknown` when the changes could not be
     /// listed, or empty when no file changed.
     pub proof: str = ""
@@ -76,6 +94,10 @@ pub struct Agent {
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
     pub session_account: str = ""
+    /// Whether that conversation was ever shortened. Then its engine does not know all of this chat word for word.
+    pub shortened: bool = false
+    /// The person wants that after the turn that runs.
+    pub will_shorten: bool = false
     pub created: u64 = 0
     pub updated: u64 = 0
     pub turn_started: u64 = 0
@@ -95,6 +117,9 @@ pub struct Agent {
     pub tokens_out: u64 = 0
     pub tokens_cached: u64 = 0
     pub cost_micros: u64 = 0
+    /// How long its conversation is and how much its model takes, in tokens, see `Event.size`. 0 when nobody said.
+    pub size: u64 = 0
+    pub window: u64 = 0
 }
 
 /// Whether it waits for an answer that starts its next turn. A step it asks about belongs to the turn that runs.
@@ -113,6 +138,18 @@ pub struct Setup {
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
 
+/// The mode of what it does now, when `picked` is set for it. A turn that has begun ends as it began. One that still waits or whose work is being
+/// checked takes the stricter of both, and behind an answer nothing goes on with more than was picked.
+pub fn Agent.runs_in(a: Agent, picked: str) -> str {
+    if a.turn_mode.is_empty() || a.answered { return picked.clone() }
+    if a.is_in_turn() { a.turn_mode.clone() } else if a.is_busy() { stricter(a.turn_mode, picked) } else { picked.clone() }
+}
+
+/// Whether its engine is at a turn, from its beginning to its answer. A turn may ask the person something and work on: then only its phase tells.
+pub fn Agent.is_in_turn(a: Agent) -> bool {
+    !a.answered && (a.asks_step || !(a.phase is "" | "prepares" | "checks") || (a.state == "working" && a.phase != "checks"))
+}
+
 /// The same, or that turn waits for the person's word on its next step.
 pub fn Agent.is_running(a: Agent) -> bool { a.is_busy() || a.asks_step }
 
@@ -122,8 +159,9 @@ pub fn Agent.has_theirs(a: Agent) -> bool { !a.session.is_empty() && a.origin.st
 
 pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
 
-/// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
-pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
+/// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does. One that
+/// has answered is done, also while a command runs on that it left behind: a server may never end.
+pub fn Agent.is_pending(a: Agent) -> bool { (a.is_running() && !a.answered) || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
@@ -156,21 +194,38 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         if e.is_saved() { a.last_seq = e.seq }
         return
     }
+    // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
+    // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
+    let continues = a.state == "needs_you" || a.cut_off || a.paused || e.why.starts_with("reminder:")
+    if e.kind == "user" && (!continues || a.was_done) { a.keep_piece() }
     a.updated = e.ts
     if !(e.is_life() && e.why == QUIET) { a.heard = e.ts }
     a.turn_phase(e)
     if e.is_saved() { a.last_seq = e.seq }
     if !e.account.is_empty() { a.account = e.account.clone() }
-    if !e.model.is_empty() { a.ran_on = e.model.clone() }
-    let was_paused = a.paused
+    if !e.model.is_empty() {
+        if e.model != a.ran_on { a.window = 0 }
+        a.ran_on = e.model.clone()
+    }
+    if e.window > 0 { a.window = e.window }
+    // One that begins anew, or whose summary nobody counted, has no known length.
+    if e.size > 0 || e.why == SHORTENED && e.kind is "done" | "note" || e.kind == "session" && e.detail.is_empty() { a.size = e.size }
     if e.kind == "user" || e.kind == "stopped" || e.kind == "done" || e.kind == "need" || (e.kind == "error" && !a.is_asking()) {
         a.paused = e.kind == "need" && e.why == NO_ACCOUNT
         a.resumes = 0
     }
-    if e.kind is "user" | "woke" | "need" | "stopped" | "error" | "paused" | "done" { a.answered = e.kind == "done" && e.why == ANSWERED }
+    if e.kind is "user" | "woke" | "need" | "stopped" | "error" | "paused" | "done" {
+        a.was_done = e.kind == "stopped" && (a.answered || a.was_done)
+        a.answered = e.kind == "done" && e.why == ANSWERED
+    }
     if e.kind is "stopped" | "error" | "paused" | "done" && !a.answered { a.behind = 0 }
+    if e.why == SHORTENED && e.kind is "done" | "note" { a.shortened = true }
+    if e.why == WILL_SHORTEN { a.will_shorten = true } else if e.detail == SHORTENED { a.will_shorten = false }
     // Whoever gives it work opens it again.
     if e.kind is "user" | "message" | "opened" { a.closed = "" }
+    if e.kind == "message" { a.unread += 1 }
+    // A turn with a number was a message that waited. Before any other nothing waited, except while a question was open.
+    if e.kind == "read" || (e.kind == "user" && !e.call.is_empty()) { a.unread = std.u64.saturating_sub(a.unread, 1) } else if e.kind == "user" && a.state != "needs_you" { a.unread = 0 }
     match e.kind {
         "closed" => a.closed = e.why.clone()
         "user" => {
@@ -178,10 +233,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.turn_started = e.ts
             a.turn_mode = stricter(a.mode, e.mode)
             a.mixed = false
-            // An answer to a question, a push after a cut or its own reminder continues work for a lead, so the lead still
-            // hears the result. In every other case it matters who really started the turn: only the person may ask for some things.
-            let continues = a.state == "needs_you" || a.cut_off || was_paused || e.why.starts_with("reminder:")
-            if !continues || a.parent.is_empty() || a.asked_by != a.parent { a.asked_by = e.why.clone() }
+            if !continues || a.parent.is_empty() || a.asked_by != a.parent {
+                a.asked_by = e.why.clone()
+                a.joined = 0
+            }
             // Its list was about other work, unless it goes on with that.
             if !continues && e.why != "helpers" {
                 a.tasks_done = 0
@@ -202,12 +257,15 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "status" => {
             // A question stays open while the turn that asked it goes on, also on another account.
             if a.state == "needs_you" { return }
+            // Work without a message, such as an undo.
+            if !a.is_busy() { a.turn_started = e.ts }
             a.state = "working"
             a.doing = e.text.clone()
         }
         "tool" => {
             a.steps += 1
             a.beat(e.tool, e.ts)
+            a.goes(e)
             // A list of tasks says how far it is, not what it does, and may come last of several steps at once.
             if e.shows_progress() {
                 if progress_in(e.detail) is .Some((done, all)) {
@@ -226,12 +284,18 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
                 return
             }
             a.mixed = true
+            // Its lead wants to hear what comes of this, whoever asked for the turn.
+            if !a.parent.is_empty() && e.why == a.parent && a.asked_by != a.parent {
+                a.asked_by = a.parent.clone()
+                a.joined = e.seq
+            }
             // Two agents that write to each other within their turns never end by themselves.
             a.unattended += 1
         }
         "result" => {
             let fine = e.ok || is_no(e.why, e.detail)
             if !fine { a.failed_steps += 1 }
+            a.stays(e)
             a.beat_ends(fine, e.ts)
         }
         "usage" => {
@@ -259,6 +323,9 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         // A command in the background ended, and it goes on by itself with what it was asked before. A question stays open.
         "woke" => {
             a.turn_started = e.ts
+            // What it says now is news for its lead, also when that has heard the answer before.
+            a.reported = std.num.min(a.reported, std.u64.saturating_sub(a.turns, 1))
+            if !e.mode.is_empty() { a.turn_mode = e.mode.clone() }
             if !a.is_asking() {
                 a.state = "working"
                 a.doing = "Goes on"
@@ -272,6 +339,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             if a.answered && !a.is_asking() { a.doing = behind_text(a.behind, e.text) }
         }
         "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
+        // Here its turn begins. Each change of the mode is recorded before this and counts, or after it and waits for the next turn.
+        "phase" => { if !e.mode.is_empty() { a.turn_mode = stricter(a.mode, e.mode) } }
         "copy" => {
             a.project = a.dir.clone()
             a.dir = e.detail.clone()
@@ -313,6 +382,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "done" => {
             // Also after an undo: the work that was cut off is taken back, so there is nothing to go on with.
             a.cut_off = false
+            if e.why == SHORTENED {
+                a.session = e.call.clone()
+                a.session_account = e.account.clone()
+            }
             if !a.is_asking() { a.finish(if a.answered { "working" } else { "idle" }, e) }
             // Waiting is not work.
             if a.answered { a.turn_started = 0 }

@@ -13,6 +13,7 @@ const CALM_MS: u64 = 700
 pub struct Wish { pub id: str, pub mode: str, pub at: u64, pub sent: bool = false }
 
 /// What was chosen for a chat before it has an agent.
+@derive(std.Eq)
 pub struct Fresh { pub dir: str = "", pub name: str = "", pub model: str = "", pub effort: str = "", pub mode: str = "", pub own_copy: bool = false }
 
 /// The model of the open chat. Empty means the account decides.
@@ -37,15 +38,24 @@ fn App.mode_of(a: App, id: str) -> str {
     a.agents[i].mode.clone()
 }
 
+/// Between the mode of now and the one from the next turn on.
+const THEN: str = ", then "
+
+/// The same for the last row of the open chat. The mode of a turn that runs is said first, until it ends.
+fn App.mode_words(a: App) -> str {
+    let next = a.mode_now()
+    let .Some(i) = a.find(a.cursor) else { return next }
+    let now = a.agents[i].runs_in(next)
+    if now == next { next } else { "$now$THEN$next" }
+}
+
+/// Each mode has a colour of its own, wherever it is named.
+fn mode_ink(mode: str) -> Ink { if vitals.core.only_reads(mode) { .Read } else if mode == vitals.core.ASK { .Run } else { .Good } }
+
 fn App.next_mode(mut a: App) {
     let next = vitals.core.next_mode(a.mode_now())
-    let .Some(i) = a.find(a.cursor) else {
-        a.setup.mode = next
-        return
-    }
-    a.pick_mode(a.cursor.clone(), next)
-    // At rest the tag says it all.
-    if a.agents[i].is_running() { a.say(about_mode(next, "next", true), false) }
+    // The last row says it all, also from when on. A note would cover it.
+    if a.find(a.cursor) is .None { a.setup.mode = next } else { a.pick_mode(a.cursor.clone(), next) }
 }
 
 fn App.pick_mode(mut a: App, id: str, mode: str) {

@@ -1,0 +1,54 @@
+/// How many tokens the model behind an API key takes, by the word of its service. Asked for once per chat and model, and that uses no tokens. A
+/// service that does not say leaves it unknown: nothing here guesses.
+namespace vitals.engines
+
+/// Longest list of models read, and longest wait for it. The person has the answer of the model on the screen meanwhile.
+const MAX_LIST: u64 = 16 * 1024 * 1024
+const ASK_SECONDS: u64 = 4
+
+/// What services call it.
+const WINDOW_NAMES: Vec<str> = ["max_input_tokens", "context_length", "context_window", "max_model_len", "max_context_length"]
+
+/// The window of the model that answers now, 0 when nobody knows.
+fn Talk.window_now(mut t: Talk) -> u64 needs { std.sys.Process } {
+    if t.counted != t.model {
+        t.window = window_of(ask_models(t), t.model)
+        t.counted = t.model.clone()
+    }
+    t.window
+}
+
+/// What the service says about its models, or nothing.
+priv fn ask_models(t: Talk) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    // As in api_curl.blood: nothing of the person's own .curlrc, and the key only on stdin.
+    cmd.args = ["-q", "--config", "-"]
+    cmd.timeout_ns = (ASK_SECONDS + 1) * 1_000_000_000
+    let options = std.sys.SpawnOptions.piped()
+    options.own_group = false
+    let child = std.sys.spawn_io(cmd, options) ?? return ""
+    let url = if t.openai { "${t.base}/models" } else { "${t.base}/v1/models/${t.model}" }
+    let _ = try child.write_all("silent\nfail\ngloboff\nmax-time = $ASK_SECONDS\nmax-filesize = $MAX_LIST\n${address_lines(url, t.key_headers())}")
+    child.close_stdin()
+    let body = std.bytes.Bytes.new()
+    while (child.read_stdout_some(mut body) ?? 0) > 0 && body.len() <= MAX_LIST {}
+    if body.len() > MAX_LIST {
+        child.abort()
+        return ""
+    }
+    let _ = child.wait() ?? std.sys.Exit.Unknown
+    body.to_str() ?? ""
+}
+
+/// `answer` is one model, or a list of them in `data`.
+fn window_of(answer: str, model: str) -> u64 {
+    let v = std.json.Value.parse(answer) ?? return 0
+    let .Some(all) = v.get_view("data") else { return named_window(v) }
+    for i in 0..all.len() { if all.at_view(i) is .Some(m) && text_at(m, "id") == model { return named_window(m) } }
+    0
+}
+
+priv fn named_window(m: std.json.Value) -> u64 {
+    for name in WINDOW_NAMES { if count_at(m, name) > 0 { return count_at(m, name) } }
+    0
+}

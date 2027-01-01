@@ -125,7 +125,6 @@ priv fn read_head(mut a: Answer, line: str) -> bool {
 /// curl's settings, one per line. It stops when nothing arrives for five minutes, and never follows a redirect,
 /// because that would hand the key to another address.
 priv fn curl_config(q: Request) -> str {
-    let local = q.url.starts_with("http://")
     let out = """
 silent
 show-error
@@ -140,11 +139,16 @@ header = "content-type: application/json"
 header = "expect:"
 
 """
-    // Plain http is only ever this machine, and a proxy would read the key.
-    out.push(if local { "proto = \"=http\"\nnoproxy = \"*\"\n" } else { "proto = \"=https\"\n" })
-    for h in q.headers { out.push("header = ${curl_quoted(h)}\n") }
     out.push("data-binary = ${curl_quoted("@${q.body_file}")}\n")
-    out.push("url = ${curl_quoted(q.url)}\n")
+    out.push(address_lines(q.url, q.headers))
+    out
+}
+
+/// Where it goes, and the headers with the key. Plain http is only ever this machine, and a proxy would read the key.
+priv fn address_lines(url: str, headers: Vec<str>) -> str {
+    let out = if url.starts_with("http://") { "proto = \"=http\"\nnoproxy = \"*\"\n" } else { "proto = \"=https\"\n" }
+    for h in headers { out.push("header = ${curl_quoted(h)}\n") }
+    out.push("url = ${curl_quoted(url)}\n")
     out
 }
 

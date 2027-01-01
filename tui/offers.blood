@@ -66,7 +66,7 @@ pub fn App.offered(a: App) -> Vec<Offer> {
 }
 
 /// Whether it does something without a word behind it.
-fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Folder | .Part | .Closing || c.name == "helpers" }
+fn Command.runs_alone(c: Command) -> bool { c.takes is .Nothing | .Maybe | .Wish | .Folder | .Part | .Closing || c.name == "helpers" }
 
 priv fn row_of(c: Command) -> Offer {
     let line = "/${c.name}"
@@ -126,7 +126,7 @@ fn ranked(rows: Vec<Offer>, typed: str, skip: u64) -> Vec<Offer> {
 fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
     let line = "/${c.name} "
     match c.takes {
-        .Nothing | .Words | .Maybe => []
+        .Nothing | .Words | .Maybe | .Wish => []
         .Model | .Effort => a.offer_models(line, typed, c.takes is .Model)
         .Mode => ranked([Offer { group: "Mode for this chat", text: m.clone(), about: vitals.core.mode_about(m), run: .Line { text: "$line$m" }, fill: "$line$m", now: m == a.mode_now() } for m in vitals.core.MODES], typed, 0)
         .Part => ranked([
@@ -260,7 +260,7 @@ fn App.try_theme(mut a: App) {
     let theme = vitals.config.Theme { name: if word == USUAL { "" } else { word }, ..a.settings.theme.clone() }
     let (l, _) = Look.of(vitals.config.Settings { theme, ..a.settings.clone() }, a.seen)
     a.own_look = .Some(a.look.clone())
-    a.look = Look { ground: l.ground, paints: l.paints, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, cool: l.cool, warm: l.warm, selected: l.selected, ..a.look.clone() }
+    a.look = Look { ground: l.ground, paints: l.paints, text: l.text, strong: l.strong, soft: l.soft, mark: l.mark, live: l.live, need: l.need, bad: l.bad, cool: l.cool, warm: l.warm, green: l.green, aqua: l.aqua, yellow: l.yellow, purple: l.purple, selected: l.selected, ..a.look.clone() }
 }
 
 /// What a line begins with that picks a theme.
@@ -352,7 +352,7 @@ fn App.ghost(a: App) -> str {
     let text = a.box.input.text()
     if text == "!" { return "a command, to run it here at once. The agent sees it with your next message" }
     if !text.starts_with("/") || !text.ends_with(" ") { return "" }
-    for c in a.all_commands() { if c.takes is .Words | .Maybe && text == "/${c.name} " { return c.example.clone() } }
+    for c in a.all_commands() { if c.takes is .Words | .Maybe | .Wish && text == "/${c.name} " { return c.example.clone() } }
     ""
 }
 

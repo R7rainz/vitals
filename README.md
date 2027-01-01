@@ -6,7 +6,7 @@
 [![MIT licence](https://img.shields.io/badge/licence-MIT-83e8c3?labelColor=000)](LICENSE)
 [![written in Blood](https://img.shields.io/badge/written_in-Blood-ff5c6c?labelColor=000)](https://blood-lang.org)
 
-**[Guide](https://r7rainz.github.io/vitals/)** · **[Start](#start)** · **[Contribute](CONTRIBUTING.md)** · **[What works today](docs/STATUS.md)**
+**[Website](https://r7rainz.github.io/vitals/)** · **[Guide](https://r7rainz.github.io/vitals/guide/)** · **[Start](#start)** · **[Contribute](CONTRIBUTING.md)** · **[What works today](docs/STATUS.md)**
 
 </div>
 
@@ -76,7 +76,7 @@ Read this project and tell me in ten lines what it does. Change nothing.
 
 `/` lists every command, and `Ctrl+O` shows every step an agent took. `Ctrl+L` opens the list of your agents. `Ctrl+G` shows what
 each one does, and there `@Checkout page use the blue from the header` writes to the one of that name. Themes, keys, numbers: change
-them with `/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/)** has the rest.
+them with `/settings`, in a Lua file, or just tell an agent what you want. The **[guide](https://r7rainz.github.io/vitals/guide/)** has the rest.
 
 ## How it works
 
@@ -111,7 +111,15 @@ Vitals is open to everybody. Fix a typo, try it on your Linux, or build the thin
 - [An idea or a bug?](https://github.com/R7rainz/vitals/issues/new/choose) Tell us. No code needed
 - [AGENTS.md](AGENTS.md) and [docs/LESSONS.md](docs/LESSONS.md) are for the agents you bring along, and good reading for people too
 
+## Credits
+
+Vitals is made by [R7rainz](https://github.com/R7rainz) with the help of AI agents, and written in [Blood](https://blood-lang.org). It runs
+[Claude Code](https://claude.com/product/claude-code) with your login or key, and is a program you talk to, like Claude Code and
+[jcode](https://github.com/1jehuang/jcode). It does not belong to Anthropic and is not endorsed by it. The website names whose
+[work it uses](https://r7rainz.github.io/vitals/).
+
 ## Licence
 
 [MIT](LICENSE). Use it, change it, sell it, and keep the notice. Vitals contains parts of [Blood](https://blood-lang.org), which is
-MIT too.
+MIT too. The website uses work of others under licences of their own, such as its fonts and GSAP:
+[docs/site/web/THIRD-PARTY-NOTICES.md](docs/site/web/THIRD-PARTY-NOTICES.md).

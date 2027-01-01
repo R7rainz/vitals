@@ -1,0 +1,52 @@
+/// A command as the agent wrote it, quietly in colour: programs, options, texts and files. No parser of a shell, and never used to decide
+/// anything: what it cannot tell stays plain, and nothing is ever left out or added.
+namespace vitals.tui
+
+/// Words after which another program comes.
+const LEADS_ON: str = " sudo env time nohup exec xargs if then else elif while until do ! "
+
+/// One line of a command. `ink` is what most of it has.
+fn commanded(line: str, ink: Ink) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    // The next word is a program.
+    let starts = true
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        let b = line.byte(at)
+        let end = at + 1
+        let its = ink
+        if b is '"' | '\'' {
+            while end < line.len() && line.byte(end) != b { end += if line.byte(end) == '\\' && b == '"' { 2 } else { 1 } }
+            its = if end < line.len() && is_file(line[at + 1..end].clone()) { .Path } else { .Str }
+            end = std.num.min<u64>(end + 1, line.len())
+            starts = false
+        } else if is_word_end(b) {
+            // Not in `2>&1`.
+            if b is ';' | '|' | '(' || b == '&' && !(at > 0 && line.byte(at - 1) == '>') { starts = true }
+        } else if b == '#' && (at == 0 || line.byte(at - 1) == ' ') {
+            end = line.len()
+            its = .Soft
+        } else {
+            while end < line.len() && !is_word_end(line.byte(end)) && !(line.byte(end) is '"' | '\'') { end += if line.byte(end) == '\\' && end + 1 < line.len() { 2 } else { 1 } }
+            end = std.num.min<u64>(end, line.len())
+            let word = line[at..end].clone()
+            // `CI=1 npm test` sets something first.
+            let sets = (word.find("=") ?? 0) > 0
+            if word.starts_with("-") { its = .Soft } else if starts && !sets {
+                its = .Func
+                starts = LEADS_ON.contains(" $word ")
+            } else if word.starts_with("https://") || word.starts_with("http://") { its = .Link } else if is_file(word) { its = .Path }
+        }
+        if its != ink {
+            if at > start { out.push(Piece { text: line[start..at].clone(), ink }) }
+            out.push(Piece { text: line[at..end].clone(), ink: its })
+            start = end
+        }
+        at = end
+    }
+    if start < line.len() { out.push(Piece { text: line[start..].clone(), ink }) }
+    out
+}
+
+priv fn is_word_end(b: u8) -> bool { b is ' ' | ';' | '|' | '&' | '(' | ')' | '<' | '>' }

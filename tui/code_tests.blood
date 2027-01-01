@@ -7,22 +7,84 @@ priv fn inks(name: str, line: str) -> str {
     std.text.join(["${"${p.ink}".replace("Ink.", "")}:${p.text}" for p in pieces if !(p.ink is .Text)], " | ")
 }
 
-test "code has its words, calls, text, numbers and comments in colour" {
-    assert inks("a.py", "def ship(n=5):  # free") == "Word:def | Called:ship | Code:5 | Soft:# free"
-    assert inks("ts", "const url = \"http://a\\\"b\" // it's") == "Word:const | Live:\"http://a\\\"b\" | Soft:// it's"
-    assert inks("x.rs", "fn a<'a>(x: &'a str) { println!('c') }") == "Word:fn | Called:println | Live:'c'"
-    assert inks("sql", "SELECT name -- all") == "Word:SELECT | Soft:-- all"
-    assert inks("json", "{\"price\": \"4\", \"on\": true}") == "Called:\"price\" | Live:\"4\" | Called:\"on\" | Word:true"
-    assert inks("", "if x: return 1") == "Code:1" && inks("README.md", "for all") == ""
-    // Not a comment, not a text, and letters of more than one byte.
-    assert inks("css", "a { color: #fff }") == "" && inks("js", "don't, s = 'ä€' + ünder(1)") == "Live:'ä€' | Called:ünder | Code:1"
+test "code has its words, functions, types, texts, numbers and comments in colour" {
+    assert inks("a.py", "def ship(n: int = 5):  # free") == "Word:def | Func:ship | Kind:int | Num:5 | Soft:# free"
+    assert inks("ts", "const url: string = \"http://a\\\"b\" // it's") == "Word:const | Kind:string | Str:\"http://a\\\"b\" | Soft:// it's"
+    assert inks("x.rs", "fn a<'a>(x: &'a str) { println!('c') }") == "Word:fn | Func:a | Kind:str | Func:println | Str:'c'"
+    assert inks("sql", "SELECT count(name) FROM a WHERE b IS NULL -- all") == "Word:SELECT | Func:count | Word:FROM | Word:WHERE | Word:IS | Num:NULL | Soft:-- all"
+    assert inks("", "if x: return 1") == "Num:1" && inks("README.md", "for all") == ""
+    // Not a text, and letters of more than one byte.
+    assert inks("js", "don't, s = 'ä€' + ünder(1)") == "Str:'ä€' | Func:ünder | Num:1"
+}
+
+test "types begin with a capital letter, a name in capitals is a value, and what is called is a function" {
+    assert inks("ts", "return x ? new Cart(MAX) : null") == "Word:return | Word:new | Kind:Cart | Num:MAX | Num:null"
+    assert inks("go", "func (c *Cart) Add(n int) { fmt.Println(n) }") == "Word:func | Kind:Cart | Func:Add | Kind:int | Func:Println"
+    assert inks("rs", "a == b && a != (b) || x.is_some()") == "Func:is_some" && inks("js", "f(function (x) { return x })") == "Func:f | Word:function | Word:return"
+    assert inks("py", "class cart(Base): pass") == "Word:class | Kind:cart | Kind:Base | Word:pass"
+    assert inks("py", "@app.route('/')") == "Kind:@app.route | Str:'/'" && inks("rs", "#[derive(Debug)] struct A;") == "Kind:#[derive(Debug)] | Word:struct | Kind:A"
+    assert inks("c", "#include <a.h>") == "Word:#include"
+}
+
+test "a shell line has its commands, options, files and variables" {
+    assert inks("sh", "$$ cd \"$$HOME/a\" && npm run build --silent | grep -v 3 # why") == "Soft:$$ | Func:cd | Str:\"$$HOME/a\" | Func:npm | Num:--silent | Func:grep | Num:-v | Num:3 | Soft:# why"
+    assert inks("bash", "export PORT=8080; ./serve.sh --port=$$PORT <in.txt") == "Word:export | Kind:PORT | Num:8080 | Func:./serve.sh | Num:--port | Kind:$$PORT | Path:in.txt"
+    assert inks("sh", "for f in *.ts; do wc -l $${f} tui/app.blood; done") == "Word:for | Word:in | Path:*.ts | Word:do | Func:wc | Num:-l | Kind:$${f} | Path:tui/app.blood | Word:done"
+    assert inks("sh", "echo do it if you can") == "Func:echo" && inks("sh", "\"$$BIN\" run") == "Str:\"$$BIN\""
+    // It goes on below.
+    let c = Code { tongue: tongue_of("sh") }
+    assert c.line("docker run \\")[0].ink == Ink.Func && c.line("  shop") == [Piece { text: "  shop" }] && c.line("ls")[0].ink == Ink.Func
+}
+
+test "files of names and values have the names in one colour, whatever they hold" {
+    assert inks("json", "{\"price\": \"4\", \"on\": true, \"n\": [1, null]}") == "Func:\"price\" | Str:\"4\" | Func:\"on\" | Num:true | Func:\"n\" | Num:1 | Num:null"
+    assert inks("yml", "  - runs-on: \"mac\" # it") == "Func:runs-on | Str:\"mac\" | Soft:# it" && inks("yaml", "on: [push, no]") == "Func:on | Num:no"
+    assert inks("yaml", "url: https://a.b/c") == "Func:url" && inks("yaml", "- just words: no name") == "Func:words | Num:no" && inks("yaml", "---") == ""
+    assert inks("toml", "[package.dev]") == "Kind:[package.dev]" && inks("toml", "a.b = 3") == "Func:a.b | Num:3" && inks("toml", "  [1, 2]") == "Num:1 | Num:2"
+}
+
+test "a style sheet says what its rules are for, their names and their values, also in one long line" {
+    assert inks("css", ".buy:hover, #a { color: #fff; margin: 0 12px !important }") == "Kind:.buy | Kind:hover | Kind:#a | Func:color | Num:#fff | Func:margin | Num:0 | Num:12px | Word:!important"
+    assert inks("css", "@media (min-width: 600px) {") == "Word:@media | Func:min-width | Num:600px" && inks("css", "a,") == "Kind:a"
+    assert inks("scss", "  width: calc(1.5em - 2%);") == "Func:width | Func:calc | Num:1.5em | Num:2%" && inks("css", "a{b:c}d{--e:f}") == "Kind:a | Func:b | Kind:d | Func:--e"
+}
+
+test "tags have their names and what they are given, and the text between them stays plain" {
+    assert inks("html", "<!-- for --><a class=\"b\" on>Don't return 5</a> x < 3") == "Soft:<!-- for --> | Kind:<a | Func:class | Str:\"b\" | Func:on | Kind:> | Kind:</a | Kind:>"
+    let c = Code { tongue: tongue_of("vue") }
+    assert c.line("<a b=\"one")[4].ink == Ink.Str && c.line("two\" c>")[0].ink == Ink.Str && !c.in_tag && c.until.is_empty()
+}
+
+test "code that is indented with tabs has the colours of code with blanks, and keeps its tabs" {
+    let tab = clean("\t", true)
+    for (name, line) in [("py", "return 1 # why"), ("sh", "if true # why"), ("go", "return x // why"), ("rb", "# why"), ("yaml", "a: 1 # why"), ("css", "color: red;"), ("html", "<a href='x'>"), ("c", "#include <a.h>"), ("", "# why")] {
+        assert inks(name, "$tab$tab$line") == inks(name, "    $line") && inks(name, line) != ""
+        assert inks(name, "$line$tab# why").replace("\u{a0}", " ") == inks(name, "$line    # why")
+    }
+    assert inks("py", "${tab}return 1$tab# why") == "Word:return | Num:1 | Soft:# why"
+    // Every way to cut a line falls between two letters, wherever such a blank stands.
+    let parts = ["\u{a0}", tab, " ", "é", "漢", "a", "return", "\"", "'", "`", "\\", "#", "//", "/*", "*/", "$$", "$${", "-", ":", "=", "<", ">", "1", "@a", "#[", "[", "]", "(", ";", "{", "- "]
+    let seed: u64 = 5
+    for n in 0u64..6000 {
+        let c = Code { tongue: n % (TONGUES.len() + 1) }
+        for _ in 0..2 {
+            let line = ""
+            for _ in 0..9 {
+                seed = (seed * 1103515245 + 12345) % 2147483648
+                line.push(parts[seed / 65536 % parts.len()])
+            }
+            assert join_text(c.line(line)) == line
+        }
+    }
 }
 
 test "a comment and a long text go on over the lines" {
     let c = Code { tongue: tongue_of("go") }
     assert c.line("x /* one").len() == 2 && c.line("if two")[0].ink == Ink.Soft && c.line("*/ if")[1].text == " " && c.until.is_empty()
     let p = Code { tongue: tongue_of("py") }
-    assert p.line("\"\"\"What")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Live && p.line("it does\"\"\"")[0].ink == Ink.Live && p.line("if")[0].ink == Ink.Word
+    assert p.line("\"\"\"What")[0].ink == Ink.Str && p.line("if")[0].ink == Ink.Str && p.line("it does\"\"\"")[0].ink == Ink.Str && p.line("if")[0].ink == Ink.Word
+    let j = Code { tongue: tongue_of("js") }
+    assert j.line("x = `one")[1].ink == Ink.Str && j.line("if")[0].ink == Ink.Str && j.line("` + 1")[2].ink == Ink.Num
 }
 
 test "a thin line stands before code, also in a narrow window" {
@@ -34,19 +96,19 @@ test "a thin line stands before code, also in a narrow window" {
 }
 
 test "lifetimes are no text, and one letter in quotes is" {
-    assert inks("rs", "fn a<'a, 'b>(x: &'a str)") == "Word:fn"
-    assert inks("rs", "['a', '\\n', '\\'', '€', '\\u{1f600}']") == "Live:'a' | Live:'\\n' | Live:'\\'' | Live:'€' | Live:'\\u{1f600}'"
+    assert inks("rs", "fn a<'a, 'b>(x: &'a str)") == "Word:fn | Func:a | Kind:str"
+    assert inks("rs", "['a', '\\n', '\\'', '€', '\\u{1f600}']") == "Str:'a' | Str:'\\n' | Str:'\\'' | Str:'€' | Str:'\\u{1f600}'"
 }
 
 test "a long line with quotes that never close does not hold up the app" {
     provide { std.sys.Host } {
         let from = std.sys.Clock.now().to_i64()
-        for (tongue, part) in [("json", "{\\\"name\\\":\\\"a b\\\"},"), ("", "{\\\"name\\\":\\\"a b\\\"},"), ("rs", "\\'a "), ("json", "{\"name\":\"a b\",\"n\":12},")] {
-            let line = std.text.repeat(part, 100_000 / part.len())
+        for (tongue, part) in [("json", "{\\\"name\\\":\\\"a b\\\"},"), ("", "{\\\"name\\\":\\\"a b\\\"},"), ("rs", "\\'a "), ("json", "{\"name\":\"a b\",\"n\":12},"), ("css", "a{b:c;d:#e}"), ("css", "a:b, "), ("html", "<a b='c'>d"), ("html", "<a b=\""), ("sh", "a|$$b $${c -d "), ("rs", "#[a "), ("yaml", "- "), ("yaml", "a: b, "), ("c", "#")] {
+            let line = "${if tongue == "c" { std.text.repeat(" ", 100_000) } else { "" }}${std.text.repeat(part, (if tongue == "c" { 300_000 } else { 50_000 }) / part.len())}"
             let shown = formatted("```$tongue\n$line\n```", 100, 0)
             assert std.text.join([join_text(l.pieces) for l in shown if !l.mute], "").replace(" ", "") == line.replace(" ", "")
         }
-        // The first one alone took 12 seconds, and all of them take some hundredths.
+        // The first one alone took 12 seconds at twice this length, and it takes some hundredths.
         assert std.sys.Clock.now().to_i64() - from < 2_000_000_000
     }
 }

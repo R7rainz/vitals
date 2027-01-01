@@ -1,0 +1,119 @@
+/// `/compact`: how each engine makes a summary take the place of a conversation, and what the person hears of it. The short one is always a
+/// conversation of its own, and the agent keeps the whole one until the daemon has saved the event that names the other. When it may happen is decided in `daemon/shorten.blood`.
+namespace vitals.engines
+
+/// What the agent does meanwhile. The daemon goes by these words after a crash.
+pub const SHORTENING: str = "Shortening the conversation"
+
+const NOT_KNOWN: str = ". What that used is not known"
+
+/// Only a summary has both, so no answer, no apology and no error passes for one, and none that broke off.
+const BEGINS: str = "[begin of summary]"
+const ENDS: str = "[end of summary]"
+const MARKS: str = "The first line of the summary is $BEGINS and the last one is $ENDS."
+const LEAST_LETTERS: u64 = 20
+
+/// Claude Code's own command. A second line would be lost, so the wish is one.
+fn shorten_command(wish: str) -> str { "/compact $MARKS ${std.text.join(std.text.split_whitespace(wish), " ")}".trim().clone() }
+
+/// What stands between the two marks. `.None` when it is no whole summary. One that only talks about them has both in one line, and one that shows how
+/// it would look has next to nothing between them. A chat that was longer stays as it is then, and a very short one has nothing to gain.
+fn summary_in(said: str) -> Option<str> {
+    let text = without_thoughts(said)
+    let from = ((try text.find(BEGINS)).ok() ?? return .None) + BEGINS.len()
+    let to = (try text.rfind(ENDS)).ok() ?? return .None
+    if to <= from || !text[from..to].contains("\n") || !says_enough(text[from..to]) { return .None }
+    .Some(text[from..to].trim().clone())
+}
+
+/// Whether it has about as many letters as "The person only said hello." A letter of most other scripts counts as two or three.
+priv fn says_enough(text: str) -> bool {
+    let letters: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= 128 || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' { letters += 1 }
+    }
+    letters >= LEAST_LETTERS
+}
+
+/// What a model writes to itself before the summary, as Claude Code's own request wants it, can have both marks in it as well.
+priv fn without_thoughts(said: str) -> str {
+    let text = said.clone()
+    for tag in ["analysis", "thinking"] {
+        let at = (try text.find("<$tag>")).ok() ?? continue
+        let mark = (try text.find(BEGINS)).ok() ?? continue
+        if mark < at { continue }
+        let rest = text[at..text.len()].clone()
+        let end = (try rest.find("</$tag>")).ok() ?? return ""
+        text = rest[end..rest.len()].clone()
+    }
+    text
+}
+
+/// The end of it, in words for the person. `session` is the short conversation, empty when the agent begins a new one. That is in the same event,
+/// so whoever stops Vitals at any moment finds either the whole conversation or this one, and the chat says which. `size` is its tokens.
+fn shortened(text: str, session: str, account: str, model: str, size: u64) -> Ending {
+    .Shortened(vitals.core.Event { kind: "done", why: vitals.core.SHORTENED, text: text.clone(), call: session.clone(), account: account.clone(), model: model.clone(), size })
+}
+
+/// With a key a conversation is a file: `usual`, and after each `/compact` one with the next number. `.None` when `session` is no such name.
+fn number_of(session: str, usual: str) -> Option<u64> {
+    if session == usual { return .Some(1) }
+    (try std.num.parse_u64(std.text.strip_prefix(session, "$usual-") ?? return .None)).ok()
+}
+
+fn name_of(usual: str, number: u64) -> str { if number <= 1 { usual.clone() } else { "$usual-$number" } }
+
+/// Tokens before and after, 0 when nobody said.
+fn shortened_text(before: u64, after: u64) -> str {
+    let size = if before > 0 && after > 0 { ": about ${vitals.elsewhere.grouped(after)} tokens in place of ${vitals.elsewhere.grouped(before)}" } else { "" }
+    "The agent works from a summary now$size. This chat stays whole, and the agent can look up the rest"
+}
+
+/// For a model behind an API key. It stands where the next message would.
+fn summary_wish(wish: str) -> str {
+    let more = if wish.trim().is_empty() { "" } else { "\n\nThe person wants this from the summary: ${wish.trim()}" }
+    "[Vitals: the person wants this conversation shortened. Do no work now and call no tool. Write a summary that takes the place of everything above, so that you can go on from it alone: what the person asked for and decided, what was done and in which files, what was found out, what failed and why, and what is still open. Leave out what no longer matters. $MARKS]$more"
+}
+
+fn summary_message(summary: str) -> str { "[Vitals: this conversation was shortened. Here is your own summary of all that came before. The tool look_back finds the exact words.]\n\n$summary" }
+
+/// What the summary used. Claude Code leaves the usual place for its tokens at zero, and has them only in the totals. `.None` when it says
+/// nothing at all.
+fn with_tokens(e: vitals.core.Event, now: Spent) -> Option<vitals.core.Event> {
+    let e = if e.tokens_in + e.tokens_out > 0 { e.clone() } else { vitals.core.Event { tokens_in: now.tokens_in, tokens_out: now.tokens_out, tokens_cached: now.cached, ..e.clone() } }
+    if e.tokens_in + e.tokens_out + e.cost_micros == 0 { .None } else { .Some(e) }
+}
+
+/// The summary of a model behind an API key. One that wants to call a tool has not begun with it.
+fn whole_summary(reply: Reply) -> Option<str> {
+    if reply.end != "done" || reply.blocks.any({ b => b.kind == "tool" }) { return .None }
+    summary_in(text_of_reply(reply))
+}
+
+/// How such a run of Claude Code ended. It worked on a copy. It also says that all is well when it did
+/// nothing, so only its word that something was shortened is taken. `folder` is that of the login.
+fn ended_short(read: ClaudeRead, ending: Ending, before: str, folder: str) -> Ending needs { std.sys.Fs, std.sys.Stdio } {
+    let made = ending is .Done && !read.shortened.is_empty() && !read.session.is_empty()
+    if made && read.whole { return shortened("${read.shortened}${if read.told_use { "" } else { NOT_KNOWN }}", read.session, read.account, read.model, read.size) }
+    // Half a copy is of no use to anybody. Never the conversation itself.
+    if read.session != before { drop_copy(folder, read.session) }
+    // It takes whatever the model says for one.
+    if made { return .Failed("Claude Code gave no whole summary") }
+    if ending is .Done { .Failed(if read.said.is_empty() { "Claude Code does not say why" } else { std.text.strip_prefix(read.said, "Error: ") ?? read.said.clone() }) } else { ending.clone() }
+}
+
+/// Neither the summary nor the steps to it are an answer, so the chat shows only that it is being shortened.
+fn while_shortening(e: vitals.core.Event) -> Option<vitals.core.Event> {
+    if e.kind is "delta" | "say" | "think" | "status" { return .None }
+    if e.kind == "phase" && e.why != "retries" { return .Some(vitals.core.Event.phase("shortens")) }
+    .Some(e.clone())
+}
+
+layer Shortens: std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } {
+        let e = vitals.core.Event.from_line(std.bytes.to_str(bytes) ?? "") ?? return
+        if while_shortening(e) is .Some(shown) { std.sys.Stdio.write_out("${shown.to_line()}\n")? }
+    }
+    ..
+}

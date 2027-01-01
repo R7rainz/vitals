@@ -37,8 +37,8 @@ priv fn App.draw_results(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64)
         let (word, doing) = sentence(x, a.helpers_of(x.id), a.known_at())
         let result = a.results.get_cloned(x.id) ?? ""
         let said = if result.is_empty() || x.state != "idle" { "$word $doing" } else { result }
-        parts.push(Piece { text: "${a.sign_of(x)} ", ink: if x.state == "idle" { .Live } else { ink_of(state_of(x)) } })
-        parts.push(Piece { text: "$name  ", ink: .Quiet })
+        parts.push(a.sign_of(x))
+        parts.push(Piece { text: " $name  ", ink: .Called })
         parts.push(Piece { text: "${pad(said, std.u64.saturating_sub(each, name.str_width() + more.str_width() + 7))}$more   ", ink: .Soft })
     }
     a.line(mut v, t, width, false, parts)
@@ -66,7 +66,7 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
     let (names, listed): (u64, bool) = (0, false)
     for id in ids {
         let x = a.agents[a.find(id) ?? continue]
-        names = std.num.max<u64>(names, clean(x.name, false).str_width() + (if a.helpers_of(x.id).1 > 0 { 5 } else { 0 }) + 2)
+        names = std.num.max<u64>(names, clean(x.name, false).str_width() + kind_word(x).str_width() + (if a.helpers_of(x.id).1 > 0 { 5 } else { 0 }) + 2)
         if tasks_of(x).1 > 0 { listed = true }
     }
     names = std.num.min<u64>(std.num.max<u64>(names, NAMED), room * 2 / 5)
@@ -79,38 +79,54 @@ fn App.draw_team_rows(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64, ma
         let keys = a.is_lit() && x.id == a.cursor
         let (done, all) = tasks_of(x)
         let over = x.is_finished() && a.helpers_of(x.id).0 == 0
-        let side = if over { Piece { text: "done", ink: .Soft } } else { a.side_of(x, false) }
+        let side = if over && x.state == "stopped" { Piece { text: "stopped", ink: .Soft } } else if over { Piece { text: "done", ink: .Good } } else { a.side_of(x, false) }
         // What it waits for stands before it.
         side.text = side.text.replace("waiting ", "")
         let below = a.helpers_of(x.id).1
         let more = if below > 0 { " +$below" } else { "" }
-        let name = ui.tokens.fit(clean(x.name, false), names - 2 - more.len(), .Right)
+        // Its kind goes before its name is cut to nothing.
+        let kind = if names >= WORDS_LEAST + 2 + more.len() + kind_word(x).str_width() { kind_word(x) } else { "" }
+        let name = ui.tokens.fit(clean(x.name, false), names - 2 - more.len() - kind.str_width(), .Right)
         let edge = pad_left(if keys { a.look.cursor.clone() } else { "" }, std.num.max<u64>(margin, 2) - 1)
         let parts: Vec<Piece> = [
             Piece { text: "$edge${if margin > 1 { " " } else { "" }}", ink: .Mark }
-            Piece { text: name.clone(), ink: if keys { .Strong } else if over { .Soft } else if x.state == "needs_you" { .Need } else { .Called } }
-            Piece { text: pad(more, names - name.str_width()), ink: .Soft }
+            Piece { text: name.clone(), ink: if keys { .Mark } else if over { .Soft } else if x.state == "needs_you" { .Need } else { .Called } }
+            Piece { text: kind.clone(), ink: .Team }
+            Piece { text: pad(more, names - name.str_width() - kind.str_width()), ink: .Soft }
         ]
         let left = std.u64.saturating_sub(room, names + sign + line + number + side.text.str_width() + 1)
+        // Where it works, when that is not the folder of this chat and what it does keeps most of the row.
+        let place = ui.tokens.fit(a.place_word(x), std.u64.saturating_sub(left / 3, APART), .Right)
+        if left / 3 < WORDS_LEAST + APART { place = "" }
+        if !place.is_empty() { left -= place.str_width() + APART }
         // Its answer says more than that it is finished.
         let result = if !over { "" } else if a.column_of(x.id) is .Some(i) { if i == a.focus { a.reader.story.result() } else { a.columns[i].story.result() } } else { a.results.get_cloned(x.id) ?? "" }
         let said = if result.is_empty() { row_words(x, a.helpers_of(x.id), a.known_at()) } else { result }
         // Who asks has neither wave nor progress. A question that is too long for its place takes theirs.
         let whole = x.state == "needs_you" && said.str_width() > left
         if whole { left += sign + line + number }
-        if sign > 0 && !whole { parts.append_move(a.list_sign(x, sign)) }
+        if sign > 0 && !whole {
+            if works(x) { parts.append_move(a.list_sign(x, sign)) } else {
+                parts.push(a.sign_of(x))
+                parts.push(Piece { text: std.text.repeat(" ", sign - 1) })
+            }
+        }
         if line > 0 && !whole {
             parts.append_move(if all > 0 { progress(done, all, a.look.dots) } else { [Piece { text: std.text.repeat(" ", DOTTED) }] })
             parts.push(Piece { text: " " })
         }
         if listed && !whole { parts.push(Piece { text: pad(if all > 0 { "$done of $all" } else { "" }, NUMBER), ink: if over { .Soft } else { .Quiet } }) }
-        parts.push(Piece { text: "${pad(said, left)} ", ink: if x.state == "needs_you" { .Need } else if over { .Soft } else { .Quiet } })
+        parts.append_move(now_pieces(x, "${pad(said, left)} ", if x.state == "needs_you" { .Need } else if over { .Soft } else { .Quiet }))
+        if !place.is_empty() { parts.push(Piece { text: "$place${std.text.repeat(" ", APART)}", ink: .Kind }) }
         parts.push(side)
         a.line(mut v, t, width, false, parts)
         v.on_click(Msg.Click { on: .Score { at: n + 1 } })
     }
     if a.team.more > 0 { a.line(mut v, t, width, false, [Piece { text: "${std.text.repeat(" ", margin)}${ui.tokens.fit(a.team_rest(), room, .Right)}", ink: .Soft }]) }
 }
+
+/// Its kind behind its name, as in `Page  reviewer`.
+priv fn kind_word(x: vitals.core.Agent) -> str { if x.kind.is_empty() { "" } else { "  ${clean(x.kind, false)}" } }
 
 /// `+4 more, 2 done`: those that still have something going on, and the others.
 priv fn App.team_rest(a: App) -> str {
