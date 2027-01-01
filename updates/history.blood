@@ -8,7 +8,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### New
 
-- You see how full the conversation is: `context  62% full` under the list of agents, or in the last row. From 85% on it is red and offers `/compact`. When nobody says how much a model takes, it shows the tokens alone. If you picked your own numbers, `/widgets context` adds it.
+- You see how full the conversation is: `context  ▄▄▄▁▁ 62%  76.0k left` under the list of agents, or in the last row. From 85% on it is red and offers `/compact`. When nobody says how much a model takes, it shows the tokens alone. If you picked your own numbers, `/widgets context` adds it.
 - Agents can use your MCP servers, those you have set up for Claude Code. Ask for what you want, and the agent finds the tool for it. A server starts only when it is needed. `/servers` shows them all and switches one off or on. Those of a project need your `/trust` first, and the question shows what each of them would start.
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
 - `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
@@ -28,6 +28,8 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Changed
 
+- More of the window is for the chat. The margins are half as wide, and up to 8 blank rows around the title, the message box and the last row are gone.
+- Each of your limits has a small bar beside its number, such as `week  ▄▄▖▁▁ 52%`.
 - Ask for something new while an agent is busy, and it can give that to a helper instead of making you wait. It can also have a helper review its own work. It does not split one job by itself yet: write `/team` in front for that.
 - An agent hears of a quick helper at once, also while another one still works on something else, and of a helper that left a server running.
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.

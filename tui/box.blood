@@ -33,11 +33,11 @@ fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0, 0, 
 
 priv fn App.unread_rows(a: App) -> u64 { std.num.min<u64>(a.unread().len(), WAITING_ROWS) }
 
-/// The whole box: the helpers, what waits, its upper edge, the text on its heartbeat, and a blank row above and below.
-pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + (if a.is_roomy() { 1 } else { 0 }) + (if a.has_lines() { 1 } else { 0 }) + a.box_low() - a.foot_rows() } }
+/// The whole box: the helpers, what waits, its upper edge, and the text on its heartbeat. Without a frame a blank row keeps it apart.
+pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + (if a.is_roomy() || a.has_lines() { 1 } else { 0 }) + a.box_low() - a.foot_rows() } }
 
 /// Rows from the first one of the text down to the end of the window.
-fn App.box_low(a: App) -> u64 { a.text_rows() + (if a.has_heart() { 1 } else { 0 }) + (if a.is_tall() { 1 } else { 0 }) + a.foot_rows() }
+fn App.box_low(a: App) -> u64 { a.text_rows() + (if a.has_heart() { 1 } else { 0 }) + a.foot_rows() }
 
 /// A very low window needs the row of the heartbeat for the text.
 priv fn App.has_heart(a: App) -> bool { a.height >= HEART_FROM }
@@ -55,7 +55,7 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let on = a.is_writing()
     let to = a.recipient()
     let inner = width - 2 * a.margin() - to.str_width()
-    if a.is_roomy() { a.line(mut v, t, width, false, [Piece { text: ui.tokens.fit("${a.edge()}${a.goes_on()}", width, .Right), ink: .Ask }]) }
+    if a.is_roomy() && !a.has_lines() { a.line(mut v, t, width, false, [Piece { text: ui.tokens.fit("${a.edge()}${a.goes_on()}", width, .Right), ink: .Ask }]) }
     a.draw_helpers(mut v, t, width)
     let unread = a.unread()
     for i in 0..a.unread_rows() {
@@ -70,7 +70,7 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let ink = a.look.pen(if text.is_empty() || !on { .Quiet } else if a.runs_box() { .Run } else if a.is_command(text) { .Func } else { .Text }, t)
     // What to write stands behind the caret until there is something.
     let shown = if text.is_empty() { "${if on { " " } else { "" }}${a.invitation(inner)}" } else { std.text.join(lines[from..from + rows].to_vec(), "\n") }
-    if a.has_lines() { a.line(mut v, t, width, false, [a.box_top(width)]) }
+    if a.has_lines() { a.line(mut v, t, width, false, a.box_top(width, a.goes_on())) }
     v.row(width: wide(width), height: wide(rows)) { mut v =>
         a.box_side(mut v, t, rows, true)
         if !to.is_empty() { a.line(mut v, t, to.str_width(), false, [Piece { text: to, ink: .Strong }]) }
@@ -90,7 +90,6 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
         a.line(mut v, t, width, false, parts)
         v.on_click(Msg.Click { on: .Box })
     }
-    if a.is_tall() { a.line(mut v, t, width, false, []) }
 }
 
 /// Whether it names one of the commands, and is not a path or a text that only begins like one.
@@ -171,9 +170,9 @@ priv fn at_a_word(text: str, width: u64) -> str {
 
 /// Over the box: that a question goes on below, because where the screen ends it looks complete. Empty when all of it was in sight.
 priv fn App.goes_on(a: App) -> str {
-    let i = a.reader.story.question() ?? return ""
+    if a.reader.story.question() is .None { return "" }
     let n = a.rows_unread()
-    if n == 0 || a.is_overview() { "" } else { "↓ ${plural(n, "more line")} of this ${if a.reader.story.items[i].name == "plan" { "plan" } else { "question" }}. ${if a.is_writing() { "Enter" } else { "y" }} reads on" }
+    if n == 0 || a.is_overview() { "" } else { "↓ ${plural(n, "more line")}. ${if a.is_writing() { "Enter" } else { "y" }} reads on" }
 }
 
 /// What stands in an empty box.

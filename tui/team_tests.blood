@@ -49,8 +49,8 @@ test "beside the chat stands a row for each helper, and under them the work of o
     assert app.team.beside && app.main_width() == 142 - 56
     let right = [ui.tokens.fit(r, 86, .Right) for r in rows]
     // In line with the name of the chat, the oldest helper first.
-    assert rows[2].contains("Agent a") && rows[2].contains("Agent h1") && rows[3].contains("Agent h2") && rows[4].contains("Agent h3")
-    assert rows[2].contains(rolled(app, SIGN)) && !std.text.join(right, "").contains("Words of h")
+    assert rows[1].contains("Agent a") && rows[1].contains("Agent h1") && rows[2].contains("Agent h2") && rows[3].contains("Agent h3")
+    assert rows[1].contains(rolled(app, SIGN)) && !std.text.join(right, "").contains("Words of h")
     // The chat is there as always, and its message line too.
     assert std.text.join(right, "\n").contains("Words of a") && std.text.join(right, "\n").contains("Write to Agent a")
     let all = std.text.join(rows, "\n")
@@ -194,7 +194,7 @@ test "it closes by itself once all are done, and one row keeps what each came to
 }
 
 test "the team stands under the name of the chat, or above the message line when the person wants that" {
-    for (w, h, team, from) in [(100u64, 40u64, "beside", 4u64), (160, 40, "top", 4), (160, 40, "rows", 30)] {
+    for (w, h, team, from) in [(100u64, 40u64, "beside", 3u64), (160, 40, "top", 3), (160, 40, "rows", 33)] {
         let app = leading([helper("h1", "working", 2000), helper("h2", "needs_you", 3000)], w, h)
         app.settings.team = team.clone()
         app.fit(w, h, 10_000)
@@ -202,7 +202,7 @@ test "the team stands under the name of the chat, or above the message line when
         assert !app.team.beside && app.main_width() == w
         // Who asks comes first.
         assert rows[from].contains("Agent h2") && rows[from].contains("asks you") && rows[from + 1].contains("Agent h1") && rows[from + 1].contains("Doing h1") && rows[from + 1].contains(rolled(app, SIGN))
-        assert rows[2].contains("Agent a") && rows[h - 6].contains("Write to Agent a")
+        assert rows[1].contains("Agent a") && rows[h - 3].contains("Write to Agent a")
         // Enter opens the chat of the one with the keys, and so does a click.
         let _ = app.on_key(terminal.KEY_TAB, 0)
         app.fit(w, h, 10_000)
@@ -345,7 +345,7 @@ priv fn far(state: str) -> vitals.core.Agent { vitals.core.Agent { tasks_done: 2
 test "only a helper at work with a list of its own says how far it is" {
     let app = leading([far("working"), helper("h2", "working", 3000)], 100, 40)
     let rows = picture_of(mut app, 100, 40).lines()
-    assert rows[4].contains("Agent h1      ${rolled(app, SIGN)} ⠤⠤⠤⠤⠤⠤⠤⠤ 2 of 5   Doing h1") && rows[5].contains("Agent h2      ${rolled(app, SIGN)}                   Doing h2")
+    assert rows[3].contains("Agent h1      ${rolled(app, SIGN)} ⠤⠤⠤⠤⠤⠤⠤⠤ 2 of 5   Doing h1") && rows[4].contains("Agent h2      ${rolled(app, SIGN)}                   Doing h2")
     assert [p.text.str_width() for p in progress(2, 5, true)] == [3u64, 5] && [p.text.str_width() for p in progress(5, 5, true)] == [8u64, 0]
     for state in ["needs_you", "failed", "idle"] {
         let rest = leading([far(state), helper("h2", "working", 3000)], 100, 40)
@@ -396,5 +396,5 @@ test "each helper that shows is loaded once, and then only listens" {
     let _ = app.on_msg(frame("event", vitals.core.Event { seq: 6, ts: 19_000, agent: "h1", kind: "tool", tool: "Bash", text: "Runs" }.to_line()))
     for s in 20u64..30 { app.fit(142, 43, s * 1000) }
     assert ![c.clone() for c in app.calls if c is .Load { .. }].any({ _ => true })
-    assert picture_of(mut app, 142, 43).lines()[2].contains("Agent h1")
+    assert picture_of(mut app, 142, 43).lines()[1].contains("Agent h1")
 }

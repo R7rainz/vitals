@@ -287,3 +287,6 @@ start one.
 - **A Stop swallowed a message of the person.** "The chat counts as stopped, so start nothing" was meant for the turn that was stopped, and met the next one
   in the line too. A state says how the last turn ended, not which one it was. Before a job is dropped because of it, ask whose end that was, and test
   it with two jobs.
+- **Two windows that saved in the same moment still lost a text, with a lock around it.** After 300 ms without the lock a window wrote anyway, and on a busy
+  disk that is soon over. The first cure then waited at every key. Who does not get a lock keeps what it has, comes back later without waiting, and gives up
+  on one that stands still. Test each of these with the lock held by the test itself, and type meanwhile.

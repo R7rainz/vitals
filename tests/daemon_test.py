@@ -1407,7 +1407,8 @@ def stay():
         quiet = self.helper(lead, "serve")
         self.assertTrue(self.until(lambda: len(reports()) == 4, seconds=10))
         self.put("cfg-ends-quietly", "yes")
-        self.wait(quiet, "idle", seconds=10)
+        # Vitals listens 10 seconds for a word, see MAX_SILENT in engines/claude_run.blood.
+        self.wait(quiet, "idle", seconds=20)
         time.sleep(0.5)
         self.assertEqual((len(reports()), self.agent(lead)["turns"]), (4, 5))
 

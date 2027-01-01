@@ -237,7 +237,7 @@ Press Esc, then `y` for yes. To say no, write what it should do instead.
 <details><summary>When a yes counts</summary>
 
 - The agent asks in the chat, and a Mac notification tells you. Click it to open that chat. You can also type `yes` and press Enter.
-- Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, a row says so, as in "↓ 24 more lines of this plan. Enter reads on". A yes counts only once you have seen the end.
+- Where a yes does something at once, such as saving an automation, the question shows all of it. When it is longer than the screen, a row says so, as in "↓ 24 more lines. Enter reads on". A yes counts only once you have seen the end.
 - In the first 0.7 seconds after such a question came up a yes does not count, because it was meant for something else. A key that you hold down says yes once, and not to the next question too.
 - Whatever else you write goes to the agent, and under the question stands "Nothing was changed".
 - Afterwards the question is one row, as in `You said yes: npm test`. Click it to see all of it again, or press Esc, go there with the arrow keys and press Enter.
@@ -436,7 +436,7 @@ Type `@` and some letters of its name. Enter puts the name into your message.
 
 With every message the agent reads the whole conversation again, so a long one costs more and is slower. `/compact` has it write a summary and go on from that.
 
-`context  62% full` under the list of agents, or in the last row, says how full the conversation is. From 85% on it is red and offers `/compact`.
+`context  ▄▄▄▁▁ 62%  76.0k left` under the list of agents, or in the last row, says how full the conversation is and how many tokens still fit. From 85% on it is red and offers `/compact`.
 
 <details><summary>More about long conversations</summary>
 
@@ -1165,7 +1165,7 @@ In the file, name them in the order you want: `vitals.widgets = "account limits 
 | `failed` | How many agents failed |
 | `cut_off` | How many agents were cut off in the middle |
 | `queued` | How many agents wait for their turn |
-| `limits` | How much of each limit of that account is used. Red from 80% on |
+| `limits` | How much of each limit of that account is used, with a small bar where there is room. Red from 80% on |
 | `account` | Whose login this chat works with: its mail address, or the name of an API key. In a new chat, the one it would use |
 | `spend` | What all agents cost today |
 | `tokens` | What this chat has used |
