@@ -121,6 +121,14 @@ pub struct App {
     pub beating: bool = false
     /// The person is in another window, as far as the terminal says so.
     pub away: bool = false
+    /// The name of this window for the daemon, and what it told about itself last. See front.blood.
+    pub me: str = ""
+    pub where_told: Option<vitals.daemon.Window> = .None
+    /// The person is in this window for certain, which only a terminal can know that tells when they leave.
+    pub front: bool = false
+    pub tells_focus: bool = false
+    /// When they last did something here.
+    pub used_at: u64 = 0
     /// The code block under the mouse: its item and its number.
     pub over: Option<(u64, u64)> = .None
     /// Text for the clipboard of the terminal, because this computer has no other.
@@ -372,8 +380,15 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
                 a.say(clean("${n.title}: ${n.text}", false), false)
                 changed = true
             }
-            // The person clicked a notification about this agent.
-            .Frame { name: "show", data } => if a.find(data) is .Some(_) || a.closed_at(data) is .Some(_) {
+            // The person clicked a notification about this agent, and with `front` this is the one window that comes to them. A daemon
+            // of an older version tells all with `show`.
+            .Frame { name: "show" | "front", data } => {
+                if s is .Frame { name: "front", .. } { a.calls.push(.Raise) }
+                if a.find(data) is .None && a.closed_at(data) is .None { continue }
+                // Nothing may stay in front of the chat.
+                a.page = .None
+                a.menu = false
+                a.picker = .None
                 a.open_again(data)
                 a.go(data)
                 a.write()
@@ -572,7 +587,7 @@ priv fn App.answered(mut a: App, call: Call, text: str) {
             if !more.is_empty() { a.put_in_box(more) }
         }
         .Run { .. } => { let _ = a.message_done(call, true) }
-        .EndRun { .. } => {}
+        .EndRun { .. } | .Here { .. } | .Raise => {}
         .Prompt { id, .. } => {
             let _ = a.message_done(call, true)
             if a.is_overview() { a.say("Sent to ${a.name_of(id)}", false) }
@@ -700,7 +715,7 @@ priv fn App.refused(mut a: App, call: Call, why: str) {
         return
     }
     if call is .Elsewhere { .. } { return a.no_others() }
-    if call is .Facts { .. } | .Models | .Automations | .Servers { .. } | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } { return }
+    if call is .Facts { .. } | .Models | .Automations | .Servers { .. } | .Tips | .Widgets | .Updates | .EndLogin { .. } | .ClaudeState { .. } | .Here { .. } { return }
     // While the line is cut it is asked for again.
     if call is .TakeOver { .. } && a.link is .Online { a.end_taking() }
     if call is .Login { .. } | .LoginView { .. } | .LoginCode { .. } { return a.login_refused(call, why) }

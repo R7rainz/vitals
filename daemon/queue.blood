@@ -95,6 +95,8 @@ pub shareable service Queue {
     fn stops_all(agent: str);
     /// Whether something waits for the agent.
     fn has_mail(agent: str) -> bool;
+    /// The same without a wish to shorten the conversation, which is no work.
+    fn has_work(agent: str) -> bool;
     /// The next message for `a`, which has answered and whose engine runs on as `setup`, see `runs_as`. `rest` is that of `a` now without
     /// the mode. The person's comes in any case. One of others only when the engine can take it as it is, else it waits: only the person may
     /// end a command that runs in the background.
@@ -397,6 +399,7 @@ pub layer Queue.Live: Queue {
         })
     }
     fn has_mail(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.waiting.any({ w => w.agent == agent }) }) }
+    fn has_work(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.waiting.any({ w => w.agent == agent && !w.shortens }) }) }
     fn next_behind(a: vitals.core.Agent, setup: str, rest: str) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.next_behind(a, setup, rest) }) }
     fn is_busy(agent: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.busy.contains(agent) }) }
     fn begins(agent: str, setup: str) { std.sync.Shared.with_mutex(state, { mut s => let _ = s.begun.insert(agent.clone(), setup.clone()) }) }

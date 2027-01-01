@@ -1,7 +1,7 @@
 /// `vitals show <agent> [--port N]`: takes the person to that agent. A click on a notification runs it.
 namespace vitals
 
-/// Tells every open app to go there. When none is open, opens one in the Mac's terminal for scripts.
+/// Has one open app go there and come to the front. When none is open, opens one in the Mac's terminal for scripts.
 priv fn show(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
     let agent = args.get_cloned(1) ?? ""
     // It goes into a web address and into a script.
@@ -19,7 +19,8 @@ priv fn show(args: Vec<str>, port: u16) -> u8 needs { std.sys.Host } {
     try {
         std.sys.Fs.write_atomic(script, "#!/bin/sh\nVITALS_HOME=${shell_word(home)} exec ${shell_word(program)} resume $agent --port $port\n")?
         let _ = std.sys.Process.run(command_of(["/bin/chmod", "700", script.clone()]))?
-        let _ = std.sys.Process.run(command_of(["/usr/bin/open", script.clone()]))?
+        let line: Vec<str> = ["/usr/bin/open", script.clone()]
+        if std.sys.Env.var("VITALS_NOTIFY") is .Some("off") { vitals.core.note_silenced(home, std.json.encode(line)) } else { let _ = std.sys.Process.run(command_of(line))? }
         0
     } catch { _ => 1 }
 }

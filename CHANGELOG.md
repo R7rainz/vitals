@@ -30,6 +30,8 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
 - The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
+- A click on a notification brings you to the agent it is about: the window that shows its chat comes to the front, or else the one you used last. Before, every open window went to that chat and none came to the front.
+- You get a notification when all the work you asked for is over, with the first line of the answer, and no longer while helpers still work on it. Each question of a helper comes to you, also when several ask at once. Nothing comes about a chat that you are looking at.
 - Agents no longer wait because the computer is busy. All of them work at the same time, however many commands run, and still behind your own programs. Before, a busy or warm computer held each command for up to 4 minutes.
 - What you send starts at once, always. It no longer needs a free slot, so `slots` counts only what agents and automations start.
 - When memory is almost full, one line says so, with the program that takes most and how much your agents take. Nothing is held back.
