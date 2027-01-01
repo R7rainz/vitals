@@ -17,6 +17,27 @@ test "a command shows what it printed so far, and then how it ended" {
     assert late.fill([ran_event(1, "ok", "")]) && shown_own(late) == "! make\nok"
 }
 
+test "a window that missed something brings itself up to date, and a command that runs still runs" {
+    let app = ready(100)
+    app.reader.story.loaded = true
+    let id = app.reader.story.id.clone()
+    let going = vitals.core.Event { agent: id.clone(), ..ran_event(0, "one", vitals.core.GOING) }
+    let _ = app.on_msg(frame("event", going.to_line()))
+    app.calls.clear()
+    let _ = app.on_msg(.News { items: [.Again { state: std.json.encode(Overview { agents: [some_agent("a", "idle"), some_agent("b", "idle"), some_agent("c", "idle")], slots: 8 }) }] })
+    assert app.agents.all({ x => x.state == "idle" }) && app.reader.story.own == ["7"].to_vec() && shown_own(app.reader.story) == "! make  running\none"
+    let load = app.reader.call()
+    assert app.calls.contains(load)
+    // An answer that does not come is asked for again, and only while the connection is good.
+    app.calls.clear()
+    let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })
+    assert app.calls == [load.clone()] && app.note.is_empty()
+    let _ = app.on_msg(.News { items: [.Offline { foreign: false }] })
+    app.calls.clear()
+    let _ = app.on_msg(.Unheard { call: load.clone(), why: "no answer" })
+    assert app.calls.is_empty()
+}
+
 test "a long output folds, and the last rows show while it runs" {
     let long = std.text.join(["row $i" for i in 1..41], "\n")
     let s = Story.new("a", 0)

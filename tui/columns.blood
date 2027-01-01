@@ -311,6 +311,17 @@ priv fn App.take_events(mut a: App, call: Call, id: str, text: str) {
     a.hunt_on()
 }
 
+/// Asks once more for events that did not come over a good connection. An agent at rest has no news that would bring them.
+fn App.loads_again(mut a: App, call: Call) -> bool {
+    let .Load { id, .. } = call else { return false }
+    if !(a.link is .Online) || !a.not_loaded(call, id) { return false }
+    let back = a.focus
+    a.turn_to(a.column_of(id) ?? back)
+    a.load()
+    a.turn_to(back)
+    true
+}
+
 /// Events that were asked for did not come. Returns whether a timeline still waited for them.
 fn App.not_loaded(mut a: App, call: Call, id: str) -> bool {
     let i = a.column_of(id) ?? return false

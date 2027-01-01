@@ -323,7 +323,7 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
             .Redraw
         }
         .Unheard { call, why } => {
-            if !a.keeps_wish(call) { a.refused(call, why) }
+            if !a.keeps_wish(call) && !a.loads_again(call) { a.refused(call, why) }
             .Redraw
         }
         .Unsure { call, why } => {
@@ -350,6 +350,11 @@ priv fn App.hear(mut a: App, items: Vec<Signal>) -> bool {
             .Online { state } => {
                 a.start_from(state)
                 a.reader.story.forget_own()
+                changed = true
+            }
+            // Vitals was never away, so a command of the person still runs.
+            .Again { state } => {
+                a.start_from(state)
                 changed = true
             }
             .Offline { foreign } => { if a.lose(foreign) { changed = true } }

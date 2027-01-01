@@ -122,6 +122,8 @@ pub enum Call {
 pub enum Signal {
     /// Connected. `state` is the answer of `/api/state`, asked for after the stream was open so nothing falls between.
     Online { state: str }
+    /// Something did not reach this window, though the connection is good. `state` as above.
+    Again { state: str }
     /// `foreign` is a daemon that refuses this key.
     Offline { foreign: bool }
     Frame { name: str, data: str }
@@ -199,7 +201,7 @@ priv fn follow(at: vitals.tools.Caller, me: str, news: std.sync.Sink<Signal>)
     loop {
         match try stream.next_sse(mut parser) {
             // Vitals could not keep up and dropped something for a window. What is there now has it all.
-            .Ok(.Some(e)) if e.event == "again" => { if news.send(Signal.Online { state: vitals.tools.get(at, "/api/state")? }) is .Err(_) { return } }
+            .Ok(.Some(e)) if e.event == "again" => { if news.send(Signal.Again { state: vitals.tools.get(at, "/api/state")? }) is .Err(_) { return } }
             .Ok(.Some(e)) => { if news.send(Signal.Frame { name: e.event.clone(), data: e.data.clone() }) is .Err(_) { return } }
             .Ok(.None) => return
             .Err(e) => { if !is_quiet(e) { return } }

@@ -8,7 +8,9 @@ const LONGEST_WAIT_MS: u64 = 5000
 
 /// Sends it to every open window.
 fn tell_all(event: str, data: str) needs { Notices, http.SseHub } {
-    if http.SseHub.publish("all", http.SseFrame { event: event.clone(), data: data.clone() }) < http.SseHub.subscriber_count("all") { Notices.missed() }
+    // Counted before, because a window that closes meanwhile would hide that another one missed this.
+    let windows = http.SseHub.subscriber_count("all")
+    if http.SseHub.publish("all", http.SseFrame { event: event.clone(), data: data.clone() }) < windows { Notices.missed() }
 }
 
 /// Runs in a thread of its own, which rests until something was missed.
