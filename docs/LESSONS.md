@@ -309,3 +309,5 @@ start one.
 - **Work without a connection went round for ever, though a test said that it ends after three tries.** The stand-in for Claude Code wrote only the last line of
   the real one. The line before it, the error as if the model had said it, counted as work that got done. A stand-in writes every line that the real program
   wrote in a real run, also those that seem to say nothing.
+- **A message went out before the limit was over, once on GitHub, and the program was right.** The test wrote `health.json` in two steps, Vitals looked between
+  them, and an empty file says that nobody has a limit. What a test writes for a running Vitals goes into a file beside it and is renamed, as Vitals does it.
