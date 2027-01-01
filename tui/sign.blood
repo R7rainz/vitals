@@ -1,13 +1,14 @@
-/// The one sign that moves: a wave of dots that rolls from left to right while work goes on. Where nothing goes on for now it is a flat, dark
-/// line, so the form alone tells the two apart, also without colour. Only draws: what a turn is at comes from `Agent.phase`, the words beside
-/// it are in doing.blood.
+/// The one sign that moves: a heartbeat that a bright point draws from left to right while work goes on, as on the monitor beside a hospital bed.
+/// Where nothing goes on for now it is a flat, dark line, so the form alone tells the two apart, also without colour. Only draws: what a turn is at
+/// comes from `Agent.phase`, the words beside it are in doing.blood.
 namespace vitals.tui
 
 /// Between two pictures of it, 14 a second, and 7 while another window has the keys. Everything else on the screen stays as it is.
 const FRAME_MS: u64 = 70
-/// The time in which one crest takes the place of the one before it, and the dots between them.
+/// The time in which the point goes once from the left end to the right one.
 const ROLL_MS: u64 = 1150
-const CREST: f64 = 9.0
+/// A whole beat: the small hill before it, down, the spike, down, and the hill after it. Rows from the top, 0 to 3, and the flat line is row 2.
+const BEAT: [Vec<u64>; 16] = [[2], [2], [1], [1], [2], [2], [3], [0, 1, 2], [1, 2, 3], [2, 3], [2], [2], [1], [1], [2], [2]]
 /// Cells it takes beside the words of a turn, and wherever there is little room: in a list, at the top, in a narrow window.
 pub const WAVE: u64 = 8
 pub const SIGN: u64 = 4
@@ -22,39 +23,46 @@ pub const NO_PLACE: str = "waits"
 /// neither is an engine that says nothing.
 fn rolls(phase: str) -> bool { !(phase is "waits" | "retries" | "quiet" | "silent") }
 
-/// The sign for `phase` in `wide` cells, at the moment `ms`. The crest has the accent, and the trough half of it. `plain` is for a terminal
-/// without true colour: there all of it has the accent.
+/// The sign for `phase` in `wide` cells, WAVE or SIGN, at the moment `ms`. The point has the accent, and what it drew fades behind it until it comes
+/// again. Right before it a gap is empty, so it moves without true colour too, where `plain` gives all of it the accent.
 pub fn wave(phase: str, ms: u64, wide: u64, dots: bool, plain: bool) -> Vec<Piece> {
     if !rolls(phase) { return [Piece { text: std.text.repeat(if dots { "⠤" } else { "." }, wide), ink: .Beat { n: DARK } }] }
     let out: Vec<Piece> = []
-    let at = (ms % ROLL_MS).to_f64() / ROLL_MS.to_f64()
+    let n = 2 * wide
+    // At 0 the whole beat is there, for who wants it to stand still. Few cells have the spike and what is beside it.
+    let (point, first) = (n - 1 + ms % ROLL_MS * n / ROLL_MS, (BEAT.len() - n) / 2)
     for c in 0..wide {
-        let (cell, high): (u32, f64) = (0x2800, 0.0)
+        let (cell, light, high, gap): (u32, u64, bool, bool) = (0x2800, 0, false, false)
         for side in 0u64..2 {
-            // Rows from the top, 0 to 3. The second dot is beside the first one, on the side of the middle.
-            let y = 1.5 - 1.5 * std.f64.sin(std.f64.TAU * ((2 * c + side).to_f64() / CREST - at))
-            let next = if y < 1.5 { y + 0.8 } else { y - 0.8 }
-            cell = cell | COLUMNS[side][std.f64.round(y).to_u64()] | COLUMNS[side][std.f64.round(next).to_u64()]
-            high = std.num.max<f64>(high, 1.0 - y / 3.0)
+            let age = (point - 2 * c - side) % n
+            if age >= n - wide / 4 {
+                gap = true
+                continue
+            }
+            for row in BEAT[first + 2 * c + side] {
+                cell = cell | COLUMNS[side][row]
+                high = high || row < 2
+            }
+            light = std.num.max<u64>(light, 255 - 160 * age / n)
         }
-        add_bar(mut out, if dots { std.text.from_scalar(cell) } else if high > 0.5 { ":" } else { "." }, .Beat { n: if plain { 255 } else { std.f64.round(127.5 + 127.5 * high).to_u8() } })
+        add_bar(mut out, if dots { std.text.from_scalar(cell) } else if gap { " " } else if high { ":" } else { "." }, .Beat { n: if plain { 255 } else { light.to_u8() } })
     }
     out
 }
 
-/// The same now. All waves on the screen roll together, and stand still for who wants less movement.
+/// The same now. All of them on the screen beat together, and stand still for who wants less movement.
 fn App.wave(a: App, phase: str, wide: u64) -> Vec<Piece> { wave(phase, if a.settings.motion { a.now } else { 0 }, wide, a.look.dots, a.look.plain) }
 
-/// The time to the next picture while a wave rolls. A window without the keys is often still in sight, beside others, so there it rolls too.
+/// The time to the next picture while a heart beats. A window without the keys is often still in sight, beside others, so there it beats too.
 fn App.frame_ms(a: App) -> u64 { if a.away { 2 * FRAME_MS } else { FRAME_MS } }
 
-/// Cells of the wave beside words that have `width`.
+/// Cells of the heartbeat beside words that have `width`.
 fn wave_in(width: u64) -> u64 { if width < SLIM { SIGN } else { WAVE } }
 
 /// Whether its turn goes on, from the moment it has its place. One that has answered does nothing any more, though a command it started still runs.
 fn works(x: vitals.core.Agent) -> bool { (x.state == "working" || x.phase == "prepares") && !x.answered }
 
-/// The wave of agent `x` in a list, `wide` cells with the blank ones behind it. Who does not work has none.
+/// The heartbeat of agent `x` in a list, `wide` cells with the blank ones behind it. Who does not work has none.
 fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
     if !works(x) || a.lost_at > 0 { return [Piece { text: std.text.repeat(" ", wide) }] }
     let out = a.wave(phase_shown(x, a.known_at()), SIGN)
@@ -62,7 +70,7 @@ fn App.list_sign(a: App, x: vitals.core.Agent, wide: u64) -> Vec<Piece> {
     out
 }
 
-/// What the wave in the top row is for: a chat whose last row is out of sight, or one that rests while its helpers work. Helpers that only wait
+/// What the heartbeat in the top row is for: a chat whose last row is out of sight, or one that rests while its helpers work. Helpers that only wait
 /// themselves, for the person, an account or a place, are no work.
 fn App.top_phase(a: App) -> Option<str> {
     if !a.shows_chat() || a.lost_at > 0 { return .None }
@@ -77,7 +85,7 @@ fn App.is_starting(a: App) -> bool { a.link is .Connecting | .Starting && since(
 /// It installs a new version, and the page about that is open.
 fn App.is_installing(a: App) -> bool { a.page is .Some(_) && a.sheet is .Update && !a.updating.installs.is_empty() }
 
-/// Whether a wave rolls on the screen, so another picture is wanted soon.
+/// Whether a heart beats on the screen, so another picture is wanted soon.
 fn App.is_moving(a: App) -> bool {
     if !a.settings.motion { return false }
     if a.is_starting() || a.is_installing() || a.top_phase() is .Some(phase) && rolls(phase) { return true }
@@ -89,7 +97,7 @@ fn App.is_moving(a: App) -> bool {
     false
 }
 
-/// Whether its wave in a list rolls.
+/// Whether its heart beats in a list.
 priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { works(x) && rolls(phase_shown(x, a.now)) }
 
 priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
