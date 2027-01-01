@@ -13,9 +13,10 @@ const CONDITION_SECONDS: u64 = 60
 const TRY_AGAIN_MS: u64 = 60_000
 
 /// `user` is the person's own folder, `vars` our own environment.
-pub fn schedule_loop(user: str, vars: Vec<(str, str)>) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
-    // After a restart the person knows already.
-    let standing = Standing { told: vitals.core.Hub.all().any({ a => a.paused }) }
+pub fn schedule_loop(user: str, vars: Vec<(str, str)>) needs { Schedule, Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process } {
+    let gateway = if vars.find({ v => v.0 == "ANTHROPIC_BASE_URL" }) is .Some(v) { v.1.clone() } else { "" }
+    // After a restart the person knows already. Of a lost connection nobody told them.
+    let standing = Standing { told: vitals.core.Hub.all().any({ a => a.paused && !a.is_offline() }), looks: Looks { gateway } }
     // Somebody else may have logged in while Vitals was closed.
     let _ = vitals.accounts.settle(vitals.core.Hub.home(), vars)
     look_at_paused(user, mut standing)

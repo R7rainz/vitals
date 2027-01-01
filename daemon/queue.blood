@@ -25,6 +25,8 @@ pub struct Job {
     pub waited: bool = false
     /// An engine had read it already, and was ended before it could begin with it.
     pub had: bool = false
+    /// The engine of the turn that runs has it. It may not leave the line before that engine gave it back.
+    pub given: bool = false
 }
 
 /// What a Ctrl+C in a chat does: the person's message that waits is read at once (`Now`), nothing because that one has just been read (`Reads`)
@@ -61,6 +63,14 @@ pub shareable service Queue {
     /// the line until `was_read`, so one that the turn does not get to gets a turn of its own. `mode` is that of the turn, and `setup` what
     /// is set for the agent now: see `may_join`.
     fn next_note(agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job>;
+    /// The person puts off what they wrote to `agent` and it has not read: the numbers of those. Until `keeps` no engine gets one of them any more.
+    fn calls_back(agent: str) -> Vec<u64>;
+    /// Those of them that an engine has, for the thread of the turn to ask for, and that it gave one back.
+    fn asked_back(agent: str) -> Vec<u64>;
+    fn gave_back(agent: str, note_id: u64);
+    /// Takes them out of the line once no engine has any of them. `.None` while one still does, unless it is `last`: then that one stays.
+    fn take_back(agent: str, ids: Vec<u64>, last: bool) -> Option<Vec<Job>>;
+    fn keeps(ids: Vec<u64>);
     /// Whether one of the person's is among those. Not one that has to wait for the next turn: nothing ends early for that.
     fn person_waits(agent: str, mode: str, setup: str) -> bool;
     /// The turn has read it. `.None` when it has left the line meanwhile.
@@ -151,6 +161,8 @@ struct QueueState {
     busy: Set<str> = []
     begun: Map<str, str> = Map.new()
     waiting: Vec<Job> = []
+    /// The numbers of those that the person puts off just now.
+    backs: Set<u64> = []
     /// Until when a Ctrl+C there does nothing. `u64.MAX` while the message it was pressed for was not read and has not begun.
     spared: Map<str, u64> = Map.new()
     /// Whose turn is ended for that message.
@@ -228,7 +240,7 @@ fn QueueState.next_note(s: QueueState, agent: str, mode: str, setup: str, passed
     // What the person wrote keeps its order: "not that" may not overtake "do that".
     let yours = s.runs_as(agent, setup)
     for w in s.waiting {
-        if w.agent != agent || passed.contains(w.note_id) { continue }
+        if w.agent != agent || passed.contains(w.note_id) || s.backs.contains(w.note_id) { continue }
         if may_join(w, mode, yours) { return .Some(w.clone()) }
         // One behind a wish to shorten the conversation costs no work either.
         if w.from == "you" && !w.shortens { yours = false }
@@ -372,7 +384,18 @@ pub layer Queue.Live: Queue {
         if !back { let _ = line.try_send(true) }
         back
     }
-    fn next_note(agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job> { std.sync.Shared.with_mutex(state, { s => s.next_note(agent, mode, setup, passed) }) }
+    fn next_note(agent: str, mode: str, setup: str, passed: Vec<u64>) -> Option<Job> {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            let next = s.next_note(agent, mode, setup, passed)
+            if next is .Some(j) { s.set_given(agent, j.note_id, true) }
+            next
+        })
+    }
+    fn calls_back(agent: str) -> Vec<u64> { std.sync.Shared.with_mutex(state, { mut s => s.calls_back(agent) }) }
+    fn asked_back(agent: str) -> Vec<u64> { std.sync.Shared.with_mutex(state, { s => [w.note_id for w in s.waiting if w.agent == agent && w.given && s.backs.contains(w.note_id)] }) }
+    fn gave_back(agent: str, note_id: u64) { std.sync.Shared.with_mutex(state, { mut s => s.set_given(agent, note_id, false) }) }
+    fn take_back(agent: str, ids: Vec<u64>, last: bool) -> Option<Vec<Job>> { std.sync.Shared.with_mutex(state, { mut s => s.take_back(agent, ids, last) }) }
+    fn keeps(ids: Vec<u64>) { std.sync.Shared.with_mutex(state, { mut s => for id in ids { let _ = s.backs.remove(id) } }) }
     fn person_waits(agent: str, mode: str, setup: str) -> bool { std.sync.Shared.with_mutex(state, { s => s.person_waits(agent, mode, setup) }) }
     fn was_read(agent: str, note_id: u64, now: u64) -> Option<Job> { std.sync.Shared.with_mutex(state, { mut s => s.was_read(agent, note_id, now) }) }
     fn take_command() -> Option<Job> { (try commands.recv()).ok() }

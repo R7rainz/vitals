@@ -49,6 +49,9 @@ const READS_ONLY: str = "Read,Grep,Glob,WebSearch"
 /// How Claude Code begins when the account has no such model. It has asked nobody and used no tokens then.
 const NO_MODEL: str = "There's an issue with the selected model"
 
+/// Its code when nothing answered, in the result and in the line before that.
+const NOTHING_ANSWERED: str = "connection_failed"
+
 /// What `translate` has learned so far in this turn.
 pub struct ClaudeRead {
     pub account: str
@@ -235,7 +238,11 @@ pub fn translate(mut read: ClaudeRead, line: str) -> Vec<vitals.core.Event> {
         "rate_limit_event" => read_limit(mut read, v, mut out)
         "result" => read_result(mut read, v, mut out)
         "control_response" => if v.get_view("response") is .Some(r) {
-            if text_at(r, "subtype") == "error" { read.no_to = text_at(r, "request_id") } else { read.yes_to = text_at(r, "request_id") }
+            let id = text_at(r, "request_id")
+            // Only a yes is sure: the message was still waiting, and the model never sees it.
+            if id.starts_with(BACK) {
+                if r.get_view("response") is .Some(x) && x.get_view("cancelled") is .Some(c) && c.as_bool() == .Some(true) { out.push(vitals.core.Event { kind: GIVEN_BACK, call: id[BACK.len()..].clone() }) }
+            } else if text_at(r, "subtype") == "error" { read.no_to = id } else { read.yes_to = id }
         }
         _ => {}
     }
@@ -278,7 +285,8 @@ priv fn read_blocks(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
         match text_at(block, "type") {
             // Claude Code says this in the model's place. The next try without that model gives the answer.
             // What it puts there in the person's name, such as that they cut it off, nobody has said.
-            "text" => if text_at(v, "type") == "assistant" && !text_at(block, "text").starts_with(NO_MODEL) { out.push(vitals.core.Event.of("say", text_at(block, "text"))) }
+            // That it lost the connection is no answer either: as one it would look like work that got done, see `went_in_vain`.
+            "text" => if text_at(v, "type") == "assistant" && text_at(v, "api_error") != NOTHING_ANSWERED && !text_at(block, "text").starts_with(NO_MODEL) { out.push(vitals.core.Event.of("say", text_at(block, "text"))) }
             "thinking" => {
                 let thought = text_at(block, "thinking")
                 if !thought.is_empty() { out.push(vitals.core.Event.of("think", thought)) }
@@ -411,7 +419,8 @@ priv fn read_result(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals
     let why = text_at(v, "result")
     // Some failures come without a result, only as a list.
     if why.is_empty() && v.get_view("errors") is .Some(all) && all.at_view(0) is .Some(e) { why = e.as_str() ?? "" }
-    read.ending = .Some(if bad { classify(read.fault, number_at(v, "api_error_status"), why) } else { Ending.Done })
+    let status = number_at(v, "api_error_status")
+    read.ending = .Some(if !bad { Ending.Done } else if status == 0 && text_at(v, "api_error") == NOTHING_ANSWERED { Ending.Offline } else { classify(read.fault, status, why) })
 }
 
 /// How Claude Code says that the conversation is not in its folder, or not the message in it from where it goes on.

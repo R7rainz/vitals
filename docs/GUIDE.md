@@ -867,6 +867,27 @@ In the browser, choose the account you want to add.
 
 </details>
 
+### Let a message wait for the limit
+
+From 95% of a limit on, when no other account has room, a line over the message box says so: `week 96% used, starts over 3 Jan 21:30`.
+
+| You want to | Do this |
+|---|---|
+| Send your message anyway | Enter, as always |
+| Send it when the limit starts over | Ctrl+R |
+| Put off what you sent, while the agent works and has not read it | Ctrl+R in the empty box |
+| Take back what you put off | Ctrl+R in the empty box |
+
+<details><summary>More about waiting</summary>
+
+- Until then the chat shows `sends 3 Jan 21:30:` and your message. It is sent once, in the mode you saw. It goes earlier when there is room earlier.
+- You can close the window, put the computer to sleep or start Vitals again. If the time has passed by then, it is sent soon after.
+- What you put off later in the same chat is added to it. Ctrl+C stops the agent and leaves it alone.
+- While the agent asks you something, it waits for your answer first.
+- After an update, agents that still work keep the Vitals from before running. Ctrl+R puts messages off once the new one runs.
+
+</details>
+
 ### Choose which one goes first
 
 `/account` lists them in their order. `-` moves one up, `+` moves it down.
@@ -875,6 +896,7 @@ In the browser, choose the account you want to add.
 
 - The next one takes over when an account reaches its limit or its login runs out.
 - When all of them are used up, agents wait and go on by themselves as soon as one is free again.
+- When the connection is lost, agents wait for it and go on by themselves too. Vitals looks again after 10 seconds, then more and more rarely, at most once a minute. Write in the chat and it looks at once.
 
 </details>
 
@@ -1045,6 +1067,7 @@ Skills and commands you already made for Claude Code are in the list too. Vitals
 | `Tab` | Completes a command, or goes into a folder after `@`. Otherwise it goes to the [helpers of this chat](#answer-a-helper) and back |
 | `Ctrl+C` | Ends [your own command](#run-a-command-yourself) when one runs. Else stops the agent and its helpers. When a message of yours waits, the agent reads that now instead, and goes on with its work. When no agent works, it empties the box. Twice closes the app |
 | `Ctrl+O` | Opens and closes what the agent did |
+| `Ctrl+R` | Near a limit: puts your message off until the limit starts over, or takes it back |
 | `Ctrl+L` | Opens and closes the list of agents. In the list it goes back to the chat |
 | `Ctrl+H` `Ctrl+J` `Ctrl+K` `Ctrl+L` | Left to the list, down to the message box, up to the chat, right again, as between windows in Vim. While you type, `Ctrl+J` stays a new line |
 | `Ctrl+G` | All agents on one screen, with what each one does |
@@ -1313,6 +1336,8 @@ A project can bring its own Claude settings, in `.claude/settings.json`. They ca
 | An agent waits "for a free slot" | 8 agents already work for other agents or on their own. It starts when one is done. What you send yourself never waits. `/settings slots 12` and then `vitals restart` allow more |
 | Vitals says "Memory is almost full" | The line names what takes most of it. Nothing is stopped or held up. Close what you do not need, or let fewer agents work at once |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
+| "Waits for the connection" | The model cannot be reached. The agent goes on by itself when the connection is back. Ctrl+C ends the wait |
+| "The model cannot be reached, though there is a connection" | Something stands between Vitals and the model, such as a firewall, a VPN or a proxy. Change that, then send your message again |
 | "Damaged files: ..." | A file with your automations, project checks or usage could not be read, so that list starts empty. The old file is in `~/.vitals/damaged`, in case you can repair it |
 | A login ran out | Press Enter in the chat that waits, or use `/login`. In a terminal, `vitals accounts` names it and `vitals login` with that name logs it in again |
 | "Port ... belongs to another program, or to a Vitals with other data" | Start with `vitals --port 7900` or another free number |

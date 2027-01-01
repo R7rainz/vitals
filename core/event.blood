@@ -74,6 +74,9 @@ pub fn Event.mail(e: Event) -> Option<str> {
     .None
 }
 
+/// The messages that waited for the turn to end, and that a `later` event puts off: what was written in each. They wait for that no more.
+pub fn Event.waited(e: Event) -> Vec<str> { if e.kind == "later" && !e.detail.is_empty() { std.json.decode<Vec<str>>(e.detail) ?? [] } else { [] } }
+
 /// The `why` of a question that only a working account can settle.
 pub const NO_ACCOUNT: str = "accounts"
 
@@ -107,6 +110,9 @@ pub const WILL_SHORTEN: str = "will_shorten"
 /// The `why` of a `stopped` that only made room for the next message of the person. What others sent stays then.
 pub const NEXT: str = "next"
 
+/// The `why` of a `paused` that waits for the connection and not for an account.
+pub const CONNECTION: str = "connection"
+
 /// What an agent does that has answered, while `many` commands still run. `what` is the newest.
 pub fn behind_text(many: u64, what: str) -> str {
     if many > 1 { "Answered. $many commands still run in the background, the newest: $what" } else { "Answered. A command still runs in the background: $what" }
@@ -115,10 +121,15 @@ pub fn behind_text(many: u64, what: str) -> str {
 /// What the person sees when work that was cut off goes on.
 pub const GO_ON: str = "Continue where you were cut off"
 
+/// Starts the `tool` of a `user` or `message` event that sends what the person had put off, before the number of its `later` event. That one line
+/// both sends it and takes it off, so nothing can come between the two.
+pub const PUT_OFF: str = "later:"
+
 /// Whether the agent's record is saved with it. The rest is folded in again from the event file at the next start.
 pub fn Event.is_landmark(e: Event) -> bool {
     match e.kind {
-        "user" | "session" | "setup" | "waits" | "wake" | "copy" | "need" | "answer" | "changed" | "check" | "error" | "stopped" | "done" | "woke" | "paused" | "closed" | "opened" => true
+        "user" | "session" | "setup" | "waits" | "wake" | "later" | "copy" | "need" | "answer" | "changed" | "check" | "error" | "stopped" | "done" | "woke" | "paused" | "closed" | "opened" => true
+        "message" => e.tool.starts_with(PUT_OFF)
         _ => false
     }
 }

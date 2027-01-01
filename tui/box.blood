@@ -34,7 +34,7 @@ fn App.text_rows(a: App) -> u64 { std.num.min<u64>(laid_out(a.box.shown().0, 0, 
 priv fn App.unread_rows(a: App) -> u64 { std.num.min<u64>(a.unread().len(), WAITING_ROWS) }
 
 /// The whole box: the helpers, what waits, its upper edge, and the text on its heartbeat. Without a frame a blank row keeps it apart.
-pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.unread_rows() + (if a.is_roomy() || a.has_lines() { 1 } else { 0 }) + a.box_low() - a.foot_rows() } }
+pub fn App.box_height(a: App) -> u64 { if !a.has_box() { 0 } else { a.helper_rows() + a.later_rows() + a.unread_rows() + (if a.is_roomy() || a.has_lines() { 1 } else { 0 }) + a.box_low() - a.foot_rows() } }
 
 /// Rows from the first one of the text down to the end of the window.
 fn App.box_low(a: App) -> u64 { a.text_rows() + (if a.has_heart() { 1 } else { 0 }) + a.foot_rows() }
@@ -57,6 +57,11 @@ fn App.draw_box(a: App, mut v: tui.View<Msg>, t: tui.Theme, width: u64) {
     let inner = width - 2 * a.margin() - to.str_width()
     if a.is_roomy() && !a.has_lines() { a.line(mut v, t, width, false, [Piece { text: ui.tokens.fit("${a.edge()}${a.goes_on()}", width, .Right), ink: .Ask }]) }
     a.draw_helpers(mut v, t, width)
+    if a.later_rows() > 0 {
+        let parts: Vec<Piece> = [Piece { text: a.edge() }]
+        parts.append_move(a.later_row(width - 2 * a.margin()))
+        a.line(mut v, t, width, false, parts)
+    }
     let unread = a.unread()
     for i in 0..a.unread_rows() {
         let (state, text, own) = unread[i].clone()

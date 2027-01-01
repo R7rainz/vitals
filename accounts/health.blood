@@ -10,6 +10,8 @@ const AFTER_ERROR_S: u64 = 60
 const LAST_MOMENT: u64 = 4_102_444_800
 /// Fuller than this, an account goes behind the others.
 const NEARLY_FULL: f64 = 0.97
+/// From here on the person hears that a limit is about to be reached, and can put a message off until it starts over.
+const AT_THE_LIMIT: f64 = 0.95
 
 /// One limit of an account, under the name its provider gives it.
 @derive(std.Json, std.Eq, std.Show)
@@ -143,6 +145,23 @@ pub fn ready_order(accounts: Vec<Account>, health: Vec<Health>, now: u64, model:
         }
     }
     first.append_move(move last)
+    first
+}
+
+/// The limit that `model` has to wait for: when no account has room, the one that is over first, with that moment as its `resets`. `.None` when one
+/// has room, and when nobody can say until when, because only a new login helps.
+pub fn no_room(accounts: Vec<Account>, health: Vec<Health>, now: u64, model: str) -> Option<Window> {
+    let first: Option<Window> = .None
+    for a in accounts {
+        if !a.enabled { continue }
+        let h = health_of(health, a.id)
+        if h.down == "login" { continue }
+        // It is out until then, whatever its windows said before.
+        let last = Window { name: "", used: 1.0, resets: if h.down == "limit" && h.until > now { h.until } else { now } }
+        for w in h.windows { if w.used >= AT_THE_LIMIT && w.resets > now && w.resets >= last.resets && w.counts_for(model) { last = w.clone() } }
+        if last.resets <= now { return .None }
+        if !(first is .Some(f) && f.resets <= last.resets) { first = .Some(last) }
+    }
     first
 }
 

@@ -1,4 +1,4 @@
-/// Agents that no account can serve: lets them wait without a thread, and go on as soon as one can. Only the planner's thread
+/// Agents that no account can serve, or that lost the connection: lets them wait without a thread, and go on as soon as one can. Only the planner's thread
 /// lets them go on, so nobody goes on twice, and the person hears once, however many wait.
 namespace vitals.daemon
 
@@ -12,6 +12,8 @@ pub struct Standing {
     pub told: bool
     /// When each agent went on last.
     pub went: Map<str, u64> = Map.new()
+    /// See connection.blood.
+    looks: Looks = Looks {}
 }
 
 /// The model its next turn will ask for, as far as anyone knows.
@@ -19,15 +21,18 @@ pub fn model_of(a: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs
     picked(a.model, picked(vitals.config.load(vitals.core.Hub.home()).model, a.ran_on))
 }
 
-/// Lets an agent wait whose turn found no account, or brings up to date what it waits for.
-pub fn pause(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+/// Lets an agent wait whose turn found no account, or brings up to date what it waits for. `why` is that of the `paused` event of its engine.
+pub fn pause(id: str, why: str = "") needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let .Some(a) = vitals.core.Hub.find(id) else { return }
     // Stopped a moment ago.
     if !a.is_busy() && a.state != "needs_you" { return }
     // It asked the person something in this turn. The answer starts the next one.
     if a.is_asking() && !a.paused { return tell(id, "done", "Finished") }
-    let now = vitals.core.now_ms()
-    let wait = vitals.accounts.wait_for(vitals.core.Hub.home(), now / 1000, model_of(a)) catch {
+    let (home, now) = (vitals.core.Hub.home(), vitals.core.now_ms())
+    if why == vitals.core.CONNECTION && vitals.accounts.free_for(home, now / 1000, model_of(a), a.session_account) is .Some(_) {
+        return publish(vitals.core.Event { kind: "paused", agent: id.clone(), text: NO_CONNECTION, why: why.clone() })
+    }
+    let wait = vitals.accounts.wait_for(home, now / 1000, model_of(a)) catch {
         _ => return tell(id, "error", "The account list (accounts.json) cannot be read. Fix or delete it.")
     }
     match wait {
@@ -35,13 +40,14 @@ pub fn pause(id: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs,
             publish(vitals.core.Event { kind: "paused", agent: id.clone(), text: "Waits for $who, free again at ${vitals.core.time_text(at * 1000, now)}", detail: "${at * 1000}" })
         }
         .Person(how) => if !a.paused || a.state != "needs_you" { publish(vitals.core.Event { kind: "need", agent: id.clone(), text: how, why: vitals.core.NO_ACCOUNT }) }
-        .Broken(why) => if a.state != "needs_you" { tell(id, "error", why) }
+        .Broken(problem) => if a.state != "needs_you" { tell(id, "error", problem) }
     }
 }
 
-/// Lets every agent go on that an account can serve now, and plans the next look.
-pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+/// Lets every agent go on that an account can serve now, sends what was put off until now, and plans the next look.
+pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Process } {
     let now = vitals.core.now_ms()
+    s.looks.begin(vitals.core.Hub.all().any({ a => a.is_offline() }), now)
     let next: u64 = 0
     let still: Option<vitals.core.Agent> = .None
     let went: Option<vitals.core.Agent> = .None
@@ -55,10 +61,24 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
         if stopped_meanwhile(a.id) { continue }
         let home = vitals.core.Hub.home()
         if vitals.accounts.free_for(home, now / 1000, model_of(a), a.session_account) is .Some(to) {
+            let lost = a.is_offline()
+            // Nobody is told of this one: it is short most times, and a banner helps nobody to get a connection.
+            if lost && !s.looks.reaches(a) {
+                next = sooner(next, s.looks.next())
+                continue
+            }
             let last = s.went.get_cloned(a.id) ?? 0
             let soonest = if vitals.core.has_passed(last, now, MIN_GAP_MS) { now } else { last + MIN_GAP_MS }
             if soonest <= now {
-                let text = vitals.accounts.goes_on_text(home, a.session_account, to, model_of(a), now)
+                if lost && went_in_vain(home, a.id) >= MAX_VAIN {
+                    // Looking takes seconds, in which the person may have stopped it.
+                    if !(vitals.core.Hub.find(a.id) is .Some(b) && b.paused) { continue }
+                    tell(a.id, "error", NEVER_REACHED)
+                    report_to_lead(a.id)
+                    end_runs()
+                    continue
+                }
+                let text = if lost { CONNECTED.clone() } else { vitals.accounts.goes_on_text(home, a.session_account, to, model_of(a), now) }
                 if (try let_go_on(a, user, text, .Some(to.clone()))) is .Ok(_) {
                     s.went.insert(a.id.clone(), now)
                     went = vitals.core.Hub.find(a.id)
@@ -69,7 +89,7 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
                 if !(vitals.core.Hub.find(a.id) is .Some(b) && b.paused) { continue }
                 soonest = now + TRY_AGAIN_MS
             }
-            still = .Some(a.clone())
+            if !lost { still = .Some(a.clone()) }
             next = sooner(next, soonest)
             continue
         }
@@ -79,7 +99,7 @@ pub fn look_at_paused(user: str, mut s: Standing) needs { Schedule, vitals.core.
             still = .Some(move b)
         }
     }
-    Schedule.look_at(next)
+    Schedule.look_at(sooner(next, send_put_off()))
     let wants = vitals.config.load(vitals.core.Hub.home()).notify.need
     if still is .Some(a) {
         // While others work there is no hurry. When only the person can help there is.

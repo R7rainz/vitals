@@ -310,3 +310,27 @@ test "work without a message counts its own time, and that a conversation was sh
     a.apply(at(96_000, 5, "user", "go on"))
     assert a.shortened
 }
+
+test "what the person put off is sent, changed or taken back once, and says nothing about the agent" {
+    let a = Agent { id: "a", name: "A", dir: "/" }
+    a.apply(at(1000, 1, "user", "hi"))
+    a.apply(at(2000, 2, "done", "Finished"))
+    let off = at(3000, 3, "later", "Paint it\nblue")
+    assert a.takes(Event { call: "0", ..off.clone() }) && !a.takes(Event { call: "2", ..off.clone() })
+    a.apply(off)
+    assert a.later == "Paint it" && a.later_seq == 3 && a.state == "idle" && a.updated == 2000 && a.last_seq == 3 && !a.is_finished()
+    let sends = Event { why: "you", tool: "${PUT_OFF}3", ..at(4000, 4, "user", "Paint it\nblue") }
+    // Another window changed it a moment ago.
+    assert a.takes(sends) && !a.takes(Event { tool: "${PUT_OFF}2", ..sends.clone() }) && !a.takes(Event { call: "0", ..off.clone() })
+    for kind in ["user", "message"] {
+        let b = a.clone()
+        b.apply(Event { kind: kind.clone(), ..sends.clone() })
+        assert b.later.is_empty() && b.later_seq == 0 && !b.takes(sends) && !b.takes(Event { kind: "message", ..sends.clone() })
+    }
+    // Another message, and a Stop, leave it.
+    a.apply(at(4000, 4, "user", "more"))
+    a.apply(at(5000, 5, "stopped", "Stopped"))
+    assert a.later_seq == 3
+    a.apply(Event { call: "3", ..at(6000, 6, "later", "") })
+    assert a.later.is_empty() && a.later_seq == 0 && !a.takes(sends) && a.is_finished()
+}

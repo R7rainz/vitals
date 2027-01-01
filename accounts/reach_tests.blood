@@ -1,0 +1,47 @@
+namespace vitals.accounts
+
+test "the addresses are those that the turn will try, each once, and none after a Claude login" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.write_text("$home/accounts.json", r#"[{"id":"a","kind":"api","api":"openai"},{"id":"b","kind":"api","api":"openai","base_url":"https://api.openai.com/v1/"},
+            {"id":"off","kind":"api","base_url":"https://off.example","enabled":false},{"id":"bad","kind":"api","base_url":"http://evil.example"},
+            {"id":"main","kind":"claude"},{"id":"late","kind":"api","base_url":"https://late.example"}]"#)?
+        assert addresses_for(home, 100, "", "", "") == ["https://api.openai.com", "https://api.anthropic.com"]
+        assert addresses_for(home, 100, "", "main", "http://127.0.0.1:9") == ["http://127.0.0.1:9"]
+        std.sys.write_text("$home/health.json", r#"[{"id":"main","down":"limit","until":200}]"#)?
+        assert addresses_for(home, 100, "", "main", "") == ["https://api.openai.com", "https://late.example"]
+    }
+}
+
+test "nothing of an address is asked that could be a secret, because everybody on this computer sees what curl is started with" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.write_text("$home/accounts.json", r#"[{"id":"main","kind":"claude"}]"#)?
+        for (given, asked) in [("http://bob:word@127.0.0.1:9/v1?token=abc#x", "http://127.0.0.1:9"), ("https://gate.example/word/v1", "https://gate.example"), ("https://bob@[::1]:8443", "https://[::1]:8443")] {
+            assert addresses_for(home, 100, "", "main", given) == [asked.clone()]
+        }
+        for bad in ["bob:word@gate", "file:///word", "http://"] { assert addresses_for(home, 100, "", "main", bad).is_empty() }
+    }
+}
+
+/// curl that ends with `code`.
+priv layer Curl(code: u8): std.sys.Process needs { std.sys.Process } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        // Nothing of the person's own settings, and no wait without an end.
+        assert cmd.program == "curl" && cmd.args[0] == "-q" && cmd.args.contains("--max-time") && cmd.timeout_ns > 0
+        std.sys.Output { status: std.sys.Exit.Code { code }, stdout: "", stderr: "" }
+    }
+    ..
+}
+
+test "any answer counts, also one with a strange certificate, and no answer does not" {
+    provide { std.sys.Process.Test } {
+        for (code, there) in [(0u8, true), (60, true), (6, false), (7, false), (28, false), (35, false)] {
+            provide { Curl(code) } { assert is_reached("https://api.example") == there }
+        }
+    }
+}
