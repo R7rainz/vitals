@@ -484,9 +484,10 @@ What another turn asked for holds nothing up, and is named in the report as not 
 Each piece of work that a helper finished for its lead is reported once (`Hub.collect`), with its own answer and how it ended.
 
 - **Other work does not hide it.** When the person or the lead gives a helper something new before the lead has heard, what it had finished stays in
-  `Agent.unheard`: `at` is the number of its last event, `how` the words for its end. It comes with the next report that includes this helper. What the
-  person talks about with a helper is not reported, unless the lead wrote to it too and it read that in the same turn (`read`): then the turn belongs to
-  the lead from there on (`asked_by`), and its answer is reported.
+  `Agent.unheard`: `at` is the number of its last event, `how` the words for its end, and its answer came after event `since`. It comes with the next
+  report that includes this helper.
+- What the person talks about with a helper is not reported, unless the lead wrote to it too and it read that in the same turn (`read`). From there on
+  the turn belongs to the lead (`asked_by`), and what the helper says after that event (`Agent.joined`) is reported.
 - A lead that the person stopped is not woken. It hears what it missed once its next turn has begun: in a turn of its own after that one, or along with
   that prompt when the report reached it just as it was stopped. An undo and `/compact` are no turn, and bring nothing.
 - When the turn that brings results is stopped or fails before its engine began, they come with the next prompt.

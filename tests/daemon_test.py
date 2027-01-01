@@ -1451,18 +1451,31 @@ say(type="assistant", message={"content": [{"type": "text", "text": "The answer 
             self.put("cfg-baked", "")
 
     def test_a_lead_hears_what_became_of_a_word_that_its_helper_read_while_it_worked_for_the_person(self):
-        self.claude_that(self.HEARS + 'if prompt == "taste": hear()\n' + self.PIECES)
-        lead = self.wait(self.new("go"), "idle")["id"]
-        helper = self.helper(lead, "mix")
-        self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
-        self.wait(lead, "idle")
-        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "taste"})
-        self.wait(helper, "working")
-        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "More salt", "from": lead})
-        self.wait(helper, "idle")
-        self.assertEqual([(e["text"], e["why"]) for e in self.events(helper, "read")], [("More salt", lead)])
-        self.assertTrue(self.until(lambda: len(self.reports(lead)) == 2, seconds=10), "the lead was not told")
-        self.assertEqual(self.told(lead, "mix", "taste"), [1, 1], self.reports(lead))
+        """And only that: not what the person was told, nor an answer that it has heard before."""
+        self.claude_that(self.HEARS + """
+def ends(**how): print(json.dumps({"type": "result", "is_error": False, "result": "ok", **how}), flush=True), p.kill(), sys.exit(0)
+def writes(text): print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}), flush=True)
+breaks = lambda: ends(is_error=True, result="Something broke")
+if prompt == "taste": hear()
+if prompt == "talk": writes("For the person"), hear(), ends()
+if prompt == "trip": hear(), breaks()
+if prompt == "spill": hear(), writes("The answer to spill"), breaks()
+""" + self.PIECES)
+        lead, broke, silent = self.wait(self.new("go"), "idle")["id"], "failed: Something broke", "(no written answer)"
+        for prompt, end, answer in (("taste", "finished", "The answer to taste"), ("talk", "finished", silent), ("trip", broke, silent), ("spill", broke, "The answer to spill")):
+            heard = len(self.reports(lead))
+            helper = self.helper(lead, "mix")
+            self.assertTrue(self.until(lambda: len(self.reports(lead)) == heard + 1, seconds=10))
+            self.wait(lead, "idle")
+            self.call("POST", f"/api/agents/{helper}/prompt", {"text": prompt})
+            self.wait(helper, "working")
+            if prompt == "talk": self.assertTrue(self.until(lambda: any(e["text"] == "For the person" for e in self.events(helper, "say"))))
+            self.call("POST", f"/api/agents/{helper}/prompt", {"text": "More salt", "from": lead})
+            self.assertTrue(self.until(lambda: len(self.reports(lead)) == heard + 2, seconds=10), f"the lead was not told of {prompt}")
+            self.assertEqual([(e["text"], e["why"]) for e in self.events(helper, "read")], [("More salt", lead)])
+            self.assertEqual(self.reports(lead)[-1].partition(f"## mix ({helper}): ")[2], f"{end}\n{answer}", prompt)
+            self.wait(lead, "idle"), time.sleep(0.3)
+            self.assertEqual(len(self.reports(lead)), heard + 2, prompt)
 
     def test_a_lead_that_was_stopped_hears_of_its_helpers_when_the_person_writes_again(self):
         self.claude_that(self.PIECES)

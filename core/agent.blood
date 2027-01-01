@@ -48,6 +48,8 @@ pub struct Agent {
     pub unheard: Vec<Piece> = []
     /// In which turn of its lead that asked for the work it has or had last, by `turns` there. What one turn asked for is reported together.
     pub asked_in: u64 = 0
+    /// Number of the event with which its lead joined in a turn that somebody else had begun, else 0. What it said before that is not for the lead.
+    pub joined: u64 = 0
     /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
     pub mixed: bool = false
     /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
@@ -219,7 +221,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.turn_started = e.ts
             a.turn_mode = stricter(a.mode, e.mode)
             a.mixed = false
-            if !continues || a.parent.is_empty() || a.asked_by != a.parent { a.asked_by = e.why.clone() }
+            if !continues || a.parent.is_empty() || a.asked_by != a.parent {
+                a.asked_by = e.why.clone()
+                a.joined = 0
+            }
             // Its list was about other work, unless it goes on with that.
             if !continues && e.why != "helpers" {
                 a.tasks_done = 0
@@ -267,7 +272,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             }
             a.mixed = true
             // Its lead wants to hear what comes of this, whoever asked for the turn.
-            if !a.parent.is_empty() && e.why == a.parent { a.asked_by = a.parent.clone() }
+            if !a.parent.is_empty() && e.why == a.parent && a.asked_by != a.parent {
+                a.asked_by = a.parent.clone()
+                a.joined = e.seq
+            }
             // Two agents that write to each other within their turns never end by themselves.
             a.unattended += 1
         }

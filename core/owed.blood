@@ -9,6 +9,8 @@ pub struct Piece {
     pub at: u64
     /// How it ended, see `Agent.outcome`.
     pub how: str
+    /// Its answer came after this event, see `Agent.joined`.
+    pub since: u64 = 0
 }
 
 /// Whether its newest turn was for its lead, which has not heard how that went.
@@ -20,12 +22,14 @@ pub fn Agent.owes(a: Agent) -> bool { a.has_news() || !a.unheard.is_empty() }
 /// All that its lead has to hear of it, the oldest first.
 pub fn Agent.pieces(a: Agent) -> Vec<Piece> {
     let out = a.unheard.clone()
-    if a.has_news() { out.push(Piece { at: a.last_seq, how: a.outcome() }) }
+    if a.has_news() { out.push(a.newest()) }
     out
 }
 
 /// Before `a` begins with other work: what it has done for its lead stays due, whoever asks now.
-fn Agent.keep_piece(mut a: Agent) { if a.has_news() { a.unheard.push(Piece { at: a.last_seq, how: a.outcome() }) } }
+fn Agent.keep_piece(mut a: Agent) { if a.has_news() { a.unheard.push(a.newest()) } }
+
+priv fn Agent.newest(a: Agent) -> Piece { Piece { at: a.last_seq, how: a.outcome(), since: a.joined } }
 
 /// The helpers that `lead` can hear of now. None while another that the same turn asked for is still busy, waits for the person or a reminder, or
 /// was cut off.

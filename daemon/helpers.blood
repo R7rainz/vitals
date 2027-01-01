@@ -104,16 +104,17 @@ priv fn results_of(h: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys
     if pieces.is_empty() { pieces.push(vitals.core.Piece { at: h.last_seq, how: h.outcome() }) }
     for p in pieces {
         let more = if h.answered && p.at == h.last_seq { ". You hear of it again if it goes on after that" } else { "" }
-        parts.push("## ${h.name} (${h.id}): ${p.how}$more\n${last_answer(h, p.at)}")
+        parts.push("## ${h.name} (${h.id}): ${p.how}$more\n${last_answer(h, p)}")
     }
     std.text.join(parts, "\n\n")
 }
 
-/// The last thing it said up to event `to`, in the work its lead asked for then. What came before that is an answer to something else.
-priv fn last_answer(h: vitals.core.Agent, to: u64) -> str needs { vitals.core.Hub, std.sys.Fs } {
+/// The last thing it said in `p`, the work its lead asked for then. What came before that is an answer to something else.
+priv fn last_answer(h: vitals.core.Agent, p: vitals.core.Piece) -> str needs { vitals.core.Hub, std.sys.Fs } {
     let answer = ""
     let _ = try vitals.core.walk_back(vitals.core.Hub.home(), h.id, { e =>
-        if e.seq > to { return true }
+        if e.seq > p.at { return true }
+        if e.seq <= p.since { return false }
         if e.kind == "say" { answer = e.text.clone() }
         answer.is_empty() && !(e.kind == "user" && e.why == h.parent)
     })
