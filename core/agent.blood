@@ -44,6 +44,8 @@ pub struct Agent {
     pub asked_by: str = ""
     /// How many of its turns were already reported to its parent.
     pub reported: u64 = 0
+    /// In which turn of its lead that asked for the work it has or had last, by `turns` there. What one turn asked for is reported together.
+    pub asked_in: u64 = 0
     /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
     pub mixed: bool = false
     /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
@@ -139,8 +141,9 @@ pub fn Agent.has_theirs(a: Agent) -> bool { !a.session.is_empty() && a.origin.st
 
 pub fn Agent.is_finished(a: Agent) -> bool { (a.state == "idle" || a.state == "stopped") && !a.cut_off && a.wakes == 0 }
 
-/// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does.
-pub fn Agent.is_pending(a: Agent) -> bool { a.is_running() || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
+/// Whether something in it is still to come, so its lead waits. A closed one goes on only when somebody opens it, or its reminder does. One that
+/// has answered is done, also while a command runs on that it left behind: a server may never end.
+pub fn Agent.is_pending(a: Agent) -> bool { (a.is_running() && !a.answered) || (a.closed.is_empty() && (a.state == "needs_you" || a.cut_off || a.wakes > 0)) }
 
 /// Whether the work of `lead`, whose last turn began at `began`, goes on in helpers: one works on what it asked for, asks the person something,
 /// or has a result that the lead is about to read. What can take forever holds up nothing: a command behind an answer, a reminder, a cut, or a
@@ -299,6 +302,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         // A command in the background ended, and it goes on by itself with what it was asked before. A question stays open.
         "woke" => {
             a.turn_started = e.ts
+            // What it says now is news for its lead, also when that has heard the answer before.
+            a.reported = std.num.min(a.reported, std.u64.saturating_sub(a.turns, 1))
             if !e.mode.is_empty() { a.turn_mode = e.mode.clone() }
             if !a.is_asking() {
                 a.state = "working"

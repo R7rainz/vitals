@@ -20,9 +20,9 @@ pub shareable service Hub {
     /// Numbers, stamps, applies and saves `e`. Returns it as stored, or `.None` for an unknown agent and for an event that no
     /// longer fits, see `Agent.takes`.
     fn record(e: Event) -> Option<Event> fails { std.sys.IoError };
-    /// Helpers whose work `parent` asked for and has not heard back about. Empty while any of its helpers
-    /// is still busy, waits for the person or a reminder, or was cut off, so the parent hears once, with everything. Each finished turn is
-    /// returned only once.
+    /// Helpers whose work `parent` asked for and has not heard back about, but none while another that the same turn asked for
+    /// is still busy, waits for the person or a reminder, or was cut off. So the parent hears once of all that belongs together, and a quick
+    /// one does not wait for a slow one that has nothing to do with it. Each finished turn is returned only once.
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError };
     /// Helpers of `parent` that have nothing left to wait for, each with what keeps it from starting, or an empty reason when
     /// it can start. Each is returned only once.
@@ -59,8 +59,9 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
 
     fn add(a: Agent) fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
-            save_agent(home, a)?
-            s.agents.insert(a.id.clone(), a.clone())
+            let new = Agent { asked_in: turns_of(s.agents, a.parent), ..a.clone() }
+            save_agent(home, new)?
+            s.agents.insert(a.id.clone(), new)
         })
     }
 
@@ -103,6 +104,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             let stored = e.clone()
             stored.ts = now_ms()
             stored.seq = if e.is_saved() { a.last_seq + 1 } else { a.last_seq }
+            // The first work of a helper may have waited for others, and belongs to the turn that made it.
+            if e.kind == "user" && !a.parent.is_empty() && e.why == a.parent && (a.turns > 0 || a.asked_in == 0) { a.asked_in = turns_of(s.agents, a.parent) }
             a.apply(stored)
             // The event goes first, and memory follows it at once. Otherwise its number would be used again.
             if stored.is_saved() {
@@ -128,13 +131,9 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
 
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
-            let ready: Vec<Agent> = []
-            for a in s.agents.values() {
-                if a.parent != parent { continue }
-                let asked = a.asked_by == parent
-                if a.is_busy() || (asked && a.is_pending()) { return Vec.new<Agent>() }
-                if asked && a.turns > a.reported { ready.push(Agent { reported: a.turns, ..a.clone() }) }
-            }
+            let mine = s.agents.values().filter { a => a.parent == parent }
+            let open = [a.asked_in for a in mine if (a.is_busy() && !a.answered) || (a.asked_by == parent && a.is_pending())]
+            let ready = [Agent { reported: a.turns, ..a.clone() } for a in mine if a.asked_by == parent && a.turns > a.reported && !open.contains(a.asked_in)]
             for a in ready {
                 s.agents.insert(a.id.clone(), a.clone())
                 // With a full disk the parent may hear it again after a restart. That is better than never.
@@ -188,6 +187,9 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     }
 }
 
+/// How many turns `id` has had, 0 for nobody.
+priv fn turns_of(agents: std.OrderedMap<str, Agent>, id: str) -> u64 { if agents.get_view(id) is .Some(a) { a.turns } else { 0 } }
+
 /// Whether the wait for `ids` is over: `.None` while one of them still works or can go on, an empty text when all are
 /// done, or the reason why this can never be.
 priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
@@ -200,7 +202,7 @@ priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
         }
         if a.state == "failed" { return .Some("${a.name} failed") }
         if a.state == "stopped" { return .Some("${a.name} was stopped") }
-        if !a.is_finished() { return .Some("${a.name} was closed before it had finished") }
+        if !a.is_finished() && !a.answered { return .Some("${a.name} was closed before it had finished") }
     }
     if open { .None } else { .Some("") }
 }
