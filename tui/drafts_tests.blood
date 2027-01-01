@@ -115,6 +115,70 @@ test "a new version hands on when its window was used, and what the terminal can
     }
 }
 
+/// The chat `id` in a window that has saved this text of it, while another window writes from now on.
+priv fn kept_out(home: str, id: str, typed: std.sync.Channel<str>) -> (App, std.sys.Fs.Lock) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let app = App { now: 10_000, box: Box { of: .Some(id.clone()) } }
+    app.set_draft(id, "half a thought")
+    app.keep_drafts(home, typed)
+    (app, std.sys.Fs.lock_path("$home/drafts.json")?)
+}
+
+test "what was sent while another window writes stays held until it is gone from the disk, also when the next box is typed in" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        let typed = std.sync.Channel.new<str>(8)
+        defer std.sync.Channel.release(move typed)
+        let (app, other) = kept_out(home, "", typed)?
+        assert load_drafts(home).contains("") && typed.try_recv() is .Ok(held) && held == lock_name("")
+        // The first message of a new chat, and then the next one in the chat that it became.
+        app.set_draft("", "")
+        app.keep_drafts(home, typed)
+        app.box.of = .Some("a")
+        app.set_draft("a", "next")
+        for _ in 0..3 {
+            app.now += SAVE_IDLE
+            app.keep_drafts(home, typed)
+        }
+        assert load_drafts(home).contains("") && !load_drafts(home).contains("a") && typed.try_recv() is .Err(_)
+        std.sys.Fs.Lock.release(move other)
+        app.now += SAVE_IDLE
+        app.keep_drafts(home, typed)
+        let all = load_drafts(home)
+        assert !all.contains("") && all.get_cloned("a") == .Some("next") && app.unsaved.is_empty() && typed.try_recv() is .Ok(next) && next == "a"
+    }
+}
+
+test "while another window writes, one does not try again with every key, and after ten seconds it writes all the same" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = tmp.path().clone()
+        let typed = std.sync.Channel.new<str>(8)
+        defer std.sync.Channel.release(move typed)
+        let (app, other) = kept_out(home, "a", typed)?
+        app.set_draft("a", "")
+        app.keep_drafts(home, typed)
+        let (tried, tries): (u64, u64) = (app.saved_at, 0)
+        for n in 1u64..40 {
+            app.now = 10_000 + n * 50
+            app.by_key = true
+            app.keep_drafts(home, typed)
+            if app.saved_at != tried { tries += 1 }
+            tried = app.saved_at
+        }
+        assert tries == 1 && load_drafts(home).contains("a")
+        app.now = 19_900
+        app.keep_drafts(home, typed)
+        assert load_drafts(home).contains("a")
+        app.now = 20_200
+        app.keep_drafts(home, typed)
+        assert load_drafts(home).is_empty() && app.unsaved.is_empty()
+        std.sys.Fs.Lock.release(move other)
+    }
+}
+
 priv fn types_on(home: str, text: str) needs { std.sys.Fs, std.sys.Clock } {
     let app = opened(Map.new())
     for n in 0..30 { app.types(home, "", "$n $text") }
