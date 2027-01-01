@@ -393,7 +393,8 @@ A turn that cannot reach its model is not over. It waits as `paused`, with `resu
   tells it, until one gets through.
 - **Another Claude login is not tried.** It goes to the same address, and would lose the cached conversation.
 - **Looking.** The planner asks the address of the account for its headers, with no key: once for all agents together, after 10, 20 and 40 seconds and then every minute, and
-  at once when the person writes. Any answer counts. It also looks when Vitals starts, and within a minute after the computer wakes.
+  at once when the person writes. Any answer counts. It also looks when Vitals starts, and within a minute after the computer wakes. Of the address it takes only scheme, host and
+  port, because the rest can hold a password, and what curl is started with is there for everybody on the computer to see.
 - **When that is no use.** Work that went on 3 times in a row and got nothing done, though something answers, ends in an `error` that says so.
 - The person gets no notification: it is short most times.
 

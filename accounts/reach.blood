@@ -10,16 +10,24 @@ const BAD_CERTIFICATE: u8 = 60
 
 /// The addresses that work with `model` needs one of, in the order of `ready`. Nothing after a Claude login: work that lost its connection there
 /// waits for that one, see `Ending.Offline`. `gateway` is where Claude Code goes instead of its own address, or empty.
+/// Of each only the scheme, the host and the port: the rest can hold a password or a key, and everybody on this computer sees what curl is
+/// started with.
 pub fn addresses_for(home: str, now: u64, model: str, current: str, gateway: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let all = load(home) ?? return out
     for id in ready_order(all, load_health(home), now, model, current) {
         let .Some(a) = all.find({ a => a.id == id }) else { continue }
-        let address = if a.kind == "claude" && !gateway.is_empty() { gateway.clone() } else { a.base() ?? "" }
+        let address = origin_of(if a.kind == "claude" && !gateway.is_empty() { gateway.clone() } else { a.base() ?? "" })
         if !address.is_empty() && !out.contains(address) { out.push(move address) }
         if a.kind == "claude" { break }
     }
     out
+}
+
+/// Empty for what is no address of a web server.
+priv fn origin_of(address: str) -> str {
+    let url = std.url.parse(address) ?? return ""
+    if url.scheme is "http" | "https" { url.origin() } else { "" }
 }
 
 /// Whether anything answers there, whatever it says.
