@@ -290,8 +290,6 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
         sent_back += 1
         publish(vitals.core.Event { agent: agent.id.clone(), text: "${result.text}. Sent back to fix it ($sent_back of $MAX_SENT_BACK)", ..result.clone() })
         prompt = "The project's check failed after your changes. Fix the cause in the work, not the check. If your changes did not cause it, change nothing and say so.\n\n${result.detail}"
-        // The person may have picked another model since. That is for the next turn.
-        agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), mode: agent.mode.clone(), ..vitals.core.Hub.find(agent.id) ?? return }
     }
     // It may have moved on to another one.
     if vitals.core.Hub.find(agent.id) is .Some(a) { Addresses.look(.Turn(a.account.clone())) }
@@ -313,10 +311,12 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
 
 /// The beginning of every turn of an engine, and of every repair after a failed check. With this one event the turn has its mode, under the lock
 /// that each change of the mode takes as well. A change before it counts. A change after it waits for the next turn, and `runs_in` says so. Only
-/// a process that goes on by itself began before, with `woke`.
+/// a process that goes on by itself began before, with `woke`. Then `agent` is as the chat is now, such as with the login that its conversation
+/// moved to. Only another model or effort that the person has picked since is for the next turn.
 fn take_mode(mut agent: vitals.core.Agent) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
     publish(vitals.core.Event { agent: agent.id.clone(), mode: agent.mode.clone(), ..vitals.core.Event.phase("starts") })
-    if vitals.core.Hub.find(agent.id) is .Some(now) { agent.mode = now.turn_mode.clone() }
+    let now = vitals.core.Hub.find(agent.id) ?? return
+    agent = vitals.core.Agent { model: agent.model.clone(), effort: agent.effort.clone(), mode: now.turn_mode.clone(), ..now.clone() }
 }
 
 /// `take_mode` for a turn. A process that is there and began with anything else ends. Returns whether that had read the message `note_id`.

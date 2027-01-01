@@ -240,6 +240,9 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **When "no answer" means "go", closing is a "go" to everybody who waits.** Closing Vitals ended the web server first, and every held
   command started. End those who wait before you end what they wait for, and test the closing while somebody waits.
 
+- **A test that failed work is not sent back passed while none was sent back at all.** Beside each test that something does not happen, have one
+  with the same steps where it does. Try a first turn too: until its `session` event the record of an agent has no session and no login.
+
 - **A test looked for "No agents yet" in a list that never opened.** The header behind it says the same. Check first that the thing is on
   the screen, or let the test fail once on purpose.
 - **A model may obey a web page that it read long ago, even when the page is marked as foreign text.** Haiku tried to delete a file in 1 of 2

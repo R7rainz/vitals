@@ -1696,20 +1696,49 @@ if prompt in ("one", "later"): open("made.txt", "a").write(prompt), stay()
                 self.assertEqual(([r["mode"] for r in runs()[before:]], self.events(chat, "held"), os.path.exists(f"{repo}/late.txt")), (["manual"], [], False))
 
     def test_failed_work_is_not_sent_back_when_that_would_end_a_command(self):
-        """The process that rests was started without trust, and the person gives it while the check runs."""
-        runs = self.claude_that(self.BEHIND + """
+        """Only then, such as when the process that rests was started without trust, and the person gives it while the check runs."""
+        self.claude_that(self.BEHIND + """
 if prompt == "one": open("made.txt", "a").write("x"), stay()
 """)
         repo, _ = self.project()
         self.checks(repo)
-        before, starts, chat = len(runs()), len(self.starts()), self.in_project(repo, "one")
+        # When nobody changes anything it is sent back, into the process that is there. Also in the first turn, which began without a conversation.
+        for turn, trusts in ((1, False), (2, False), (2, True)):
+            with self.subTest(turn=turn, trusts=trusts):
+                self.put("go", "")
+                chat = self.in_project(repo, "one" if turn == 1 else "hello")
+                if turn == 2:
+                    self.wait(chat, "idle")
+                    self.answer(chat, "one")
+                self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
+                starts, pid, command = len(self.starts()), self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
+                if trusts: self.assertTrue(self.trust(chat, True))
+                self.put("go", "1")
+                self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+                self.assertEqual(["Sent back" in e["text"] for e in self.events(chat, "check")], [False] if trusts else [True, False])
+                self.assertEqual((self.agent(chat)["turns"], self.lives(pid), self.lives(command), len(self.starts()), self.agent(chat)["behind"]), (turn, True, True, starts, 1))
+
+    def test_failed_work_goes_to_no_login_that_was_removed_since(self):
+        """The conversation moved to the other login in this turn, and the person removes that one while the check runs."""
+        self.claude_that(self.BEHIND + """
+if prompt == "full": say(type="rate_limit_event", rate_limit_info={"status": "allowed", "unifiedWindows": {"five_hour": {"utilization": 0.99, "resetsAt": int(time.time()) + 9000}}})
+if "one" in prompt: open("made.txt", "a").write("x"), stay()
+""")
+        with open(f"{self.home}/accounts.json", "w") as f:
+            json.dump([{"id": n, "kind": "claude", "config_dir": f"{self.home}/{n}"} for n in ("cfg", "spare")], f)
+        self.again(f"{self.home}/fake-claude")
+        repo, _ = self.project()
+        self.checks(repo)
+        chat = self.in_project(repo, "full")
+        self.assertEqual(self.wait(chat, "idle")["session_account"], "cfg")
+        self.answer(chat, "one")
         self.assertTrue(self.until(lambda: self.agent(chat)["doing"].startswith("Checking")))
-        pid, command = self.starts()[-1][0], self.read(f"{self.home}/cfg-command")
-        self.assertTrue(self.trust(chat, True))
+        self.assertEqual(self.agent(chat)["session_account"], "spare")
+        command = self.read(f"{self.home}/spare-command")
+        self.assertEqual(self.call("DELETE", "/api/accounts/spare")[0], 200)
         self.put("go", "1")
         self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
-        self.assertEqual([e["text"].partition(" Sent")[0][-7:] for e in self.events(chat, "check")], [" failed"])
-        self.assertEqual((self.lives(pid), self.lives(command), len(self.starts()), self.agent(chat)["behind"]), (True, True, starts + 1, 1))
+        self.assertEqual((["Sent back" in e["text"] for e in self.events(chat, "check")], self.lives(command)), ([False], True))
 
     def trust(self, chat, yes):
         return self.call("POST", f"/api/agents/{chat}/trust", {"trust": yes, "seen": self.call("GET", f"/api/agents/{chat}/trust")[1]["seen"]})[1]["on"]

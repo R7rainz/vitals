@@ -87,20 +87,24 @@ test "a process has gone on by itself from its first step until it answers again
     assert !has_gone_on(["?"])
 }
 
-test "a switch that is only on record yet counts for a repair, and shows that the process that rests cannot do it" {
+test "a repair looks at the login and the mode of now, and not at those its turn began with" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
         defer std.test.TempDir.close_quiet(move tmp)
         provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
             std.sys.Fs.write("${tmp.path()}/accounts.json", std.bytes.of_str(r#"[{"id":"main","kind":"claude"}]"#))?
-            let a = vitals.core.Agent { id: "a", name: "A", dir: tmp.path().clone(), session_account: "main" }
+            let a = vitals.core.Agent { id: "a", name: "A", dir: tmp.path().clone() }
             vitals.core.Hub.add(a)?
             let r = Runner { setup: runs_as(a), ..runner_that_said("")? }
             let held = Vec.new_linear<Runner>()
             held.push_linear(move r)
             Queue.rests("a", runs_as(a))
-            take_mode(mut a)
-            assert a.mode == "auto" && !is_outdated(a, runs_as(a), held)
+            // The login of its conversation is known only since this turn began, and the one it moves to may be gone by now.
+            for (login, gone) in [("spare", true), ("main", false)] {
+                publish(vitals.core.Event { kind: "session", agent: "a", detail: "s1", account: login.clone() })
+                take_mode(mut a)
+                assert a.mode == "auto" && is_outdated(a, runs_as(a), held) == gone
+            }
             // `set_up` raises the doubt only after this, so the process was not told to hold yet.
             publish(vitals.core.Event { kind: "setup", agent: "a", detail: std.json.encode(vitals.core.Setup { name: "A", model: "", effort: "", mode: "ask" }) })
             take_mode(mut a)
