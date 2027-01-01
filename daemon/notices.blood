@@ -18,22 +18,38 @@ pub shareable service Notices {
     fn push_lined_up(d: LinedUp);
     /// Waits for the next one. `.None` once the daemon is closing.
     fn next() -> Option<LinedUp>;
+    /// Some open window did not get something, see missed.blood.
+    fn missed();
+    /// Waits for that. `false` once the daemon is closing.
+    fn next_missed() -> bool;
     fn end();
 }
 
 pub layer Notices.Live: Notices {
     let line: std.sync.Channel<LinedUp> = new_notice_line()
     defer release_notice_line(move line)
+    // Has room for one, because one word to the windows is enough for all that was missed before it.
+    let holes: std.sync.Channel<u64> = new_holes()
+    defer release_holes(move holes)
 
     fn push(n: vitals.insight.Notice) { let _ = line.try_send(LinedUp { notice: n.clone() }) }
     fn push_lined_up(d: LinedUp) { let _ = line.try_send(d.clone()) }
     fn next() -> Option<LinedUp> { (try line.recv()).ok() }
-    fn end() { std.sync.Channel.close(line) }
+    fn missed() { let _ = holes.try_send(0) }
+    fn next_missed() -> bool { (try holes.recv()).is_ok() }
+    fn end() {
+        std.sync.Channel.close(line)
+        std.sync.Channel.close(holes)
+    }
 }
 
 priv fn new_notice_line() -> std.sync.Channel<LinedUp> { std.sync.Channel.new(0) }
 
 priv fn release_notice_line(move line: std.sync.Channel<LinedUp>) { std.sync.Channel.release(move line) }
+
+priv fn new_holes() -> std.sync.Channel<u64> { std.sync.Channel.new(1) }
+
+priv fn release_holes(move holes: std.sync.Channel<u64>) { std.sync.Channel.release(move holes) }
 
 /// Lines up a notification when `e` deserves one. Settings are read only then, so ordinary events stay cheap.
 fn notice_of(e: vitals.core.Event) needs { Notices, vitals.core.Hub, std.sys.Fs } {

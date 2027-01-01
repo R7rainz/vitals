@@ -170,6 +170,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **Every review came back clean, because the reviewer could not see the change.** Save points had moved to another store and
   the prompt still named the old place. Test a prompt by running the commands in it.
 
+- **With 50 agents on a busy computer 29 windows showed work for ever, though all agents had ended.** The line of each window in `SseHub` is full at some
+  point, and `publish` then drops in silence. A gap heals at the next event, but after the end of a turn there is none. Compare what `publish` returns with the
+  number of windows, and send through `tell_all` in `daemon/missed.blood` whatever must not be missed.
+
 ## Working in lanes
 
 - **Names are shared by a whole namespace, test files included.** Two lanes that each pass can clash after a merge. Give

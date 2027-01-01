@@ -15,7 +15,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - `/compact` makes a long conversation short: the agent goes on from a summary, and each message costs less again. Your chat stays whole on the screen. Say what matters with it: `/compact keep the numbers`. If it goes wrong or you stop it, the agent still knows everything.
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvchad`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
-- A small wave rolls while an agent works, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
+- A small heartbeat runs while an agent works, as on a monitor, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
 - Every colour comes from the theme you picked, also the grey ones and the thin lines.
 - Steps, commands, what they print and changed lines have colours: each kind of step its own, errors red, warnings yellow, files aqua. A thin line stands beside what a command printed, and another one parts each message of yours from what was before.
 - Answers have more colours: headings, lists, files, numbers and links each have their own, and code looks as in your editor, in a thin frame with the name of its language.
@@ -56,6 +56,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
+- With very many agents at once on a busy computer, a window could go on showing one at work that had long finished. Vitals notices now when a window missed something, and the window brings itself up to date.
 - When you switch a chat to `plan` or `ask`, or take back `/trust`, a turn that runs now ends as it began. The chat says so, also of helpers, and after `/trust off` of other chats in the project. Stop ends it at once. Nothing after that turn can do more than you set: no repair after a failed check, and no agent that waits for its command in the background. That command runs on, and the agent hears when it has ended. Before, an agent could sometimes go on with its old rights.
 - An agent no longer misses a result of its helpers when you write to a helper that has just finished, when the agent gives that helper more work or writes to it while it works for you, or when you had stopped the agent. A helper that waits for another one now also starts when you stopped a server that the other one had left running.
 - Text that stands unsent in the message box of a window stays there. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, one that you open later still offers you its text.

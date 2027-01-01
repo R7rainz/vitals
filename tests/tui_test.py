@@ -859,7 +859,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.assertIn("\u2581" * 20, app.screen())
         self.assertNotIn("\u2824", app.screen())
 
-    def test_the_wave_rolls_only_while_an_agent_works_and_also_without_the_keys(self):
+    def test_the_small_heartbeat_runs_only_while_an_agent_works_and_also_without_the_keys(self):
         def pictures(seconds=3):
             """How many tenths of a second brought something new to the screen."""
             return sum(bool(app.read(0.1)) for _ in range(seconds * 10))
@@ -868,7 +868,7 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         self.see(app, "No agents yet")
         id = self.new("Long one", "slow " * 60)
         self.chat(app, "Long one")
-        self.see(app, "\u281b")  # a crest. The line under the text field has no such form
+        self.see(app, "\u2878")  # the spike. The line under the text field has no such form
         app.read(0.5)
         moving = pictures()
         app.keys("\x1b[O")  # another window has the focus now

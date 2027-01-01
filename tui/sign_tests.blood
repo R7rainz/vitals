@@ -3,7 +3,7 @@ namespace vitals.tui
 const AT_WORK: Vec<str> = ["starts", "asks", "thinks", "writes", "calls", "runs", "checks", "shortens", "ends", "helps", "tries"]
 const AT_REST: Vec<str> = [NO_PLACE, "retries", "quiet", "silent"]
 
-/// The wave that `a` shows now while something goes on.
+/// The heartbeat that `a` shows now while something goes on.
 fn rolled(a: App, wide: u64) -> str { join_text(a.wave("runs", wide)) }
 
 priv fn wave_text(ms: u64, wide: u64, dots: bool, plain: bool) -> str { join_text(wave("runs", ms, wide, dots, plain)) }
@@ -15,32 +15,31 @@ priv fn lights(parts: Vec<Piece>) -> Vec<u64> {
     out
 }
 
-test "the wave has the form it was drawn with, and rolls from left to right" {
-    assert wave_text(0, WAVE, true, false) == "⠖⠛⠶⣤⠴⠚⠳⢦" && wave_text(ROLL_MS / 2, WAVE, true, false) == "⠦⣤⠶⠛⠲⢤⡴⠞"
-    // Two columns are one cell. After the time for two of them all stands one cell further to the right.
-    for ms in [0u64, 100, 640, 1100] {
-        let (now, next) = ([std.text.from_scalar(c) for c in wave_text(ms * 9, WAVE, true, false).chars()], [std.text.from_scalar(c) for c in wave_text(ms * 9 + 2 * ROLL_MS / 9 + 1, WAVE, true, false).chars()])
-        let same: u64 = 0
-        for c in 1..WAVE { if next[c] == now[c - 1] { same += 1 } }
-        assert same + 2 >= WAVE
+test "a point draws the heartbeat from left to right, and the gap before it is empty" {
+    // At 0 it has just come to the end, so who wants no movement sees the whole beat.
+    assert wave_text(0, WAVE, true, false) == "⠀⠒⠤⡸⣦⠤⠒⠤" && wave_text(0, SIGN, true, false) == "⠠⡸⣦⠤"
+    assert wave_text(ROLL_MS / 2, WAVE, true, false) == "⠤⠒⠤⡸⠀⠤⠒⠤"
+    for wide in [SIGN, WAVE] {
+        let first = lights(wave("runs", 0, wide, true, false))
+        for c in 1..wide { assert first[c] > first[c - 1] }
+        // The brightest cell is where the point is, and it goes one cell on after another.
+        for c in 0..wide { assert lights(wave("runs", ROLL_MS * (2 * c + 2) / (2 * wide) + 1, wide, true, false))[c] == 255 }
     }
     // It never ends: after one round it is the same again.
     assert wave_text(123, WAVE, true, false) == wave_text(123 + ROLL_MS, WAVE, true, false)
 }
 
-test "the crest has the whole accent and the trough half of it, and with few colours all has one" {
-    let (least, most): (u64, u64) = (999, 0)
+test "it fades to a third behind the point, and with few colours all has one and it moves all the same" {
+    let least: u64 = 999
     for ms in 0u64..ROLL_MS {
-        for n in lights(wave("runs", ms, WAVE, true, false)) {
-            least = std.num.min<u64>(least, n)
-            most = std.num.max<u64>(most, n)
-        }
+        for n in lights(wave("runs", ms, WAVE, true, false)) { if n > 0 { least = std.num.min<u64>(least, n) } }
         assert lights(wave("runs", ms, WAVE, true, true)).all({ n => n == 255 }) && wave_text(ms, WAVE, true, true) == wave_text(ms, WAVE, true, false)
     }
-    assert most == 255 && least >= 127 && least < 160
+    assert least >= DARK.to_u64() && least < 130
+    for dots in [true, false] { for wide in [SIGN, WAVE] { assert wave_text(300, wide, dots, true) != wave_text(700, wide, dots, true) } }
 }
 
-test "only where work goes on it rolls, and the form alone tells that" {
+test "only where work goes on it beats, and the form alone tells that" {
     for dots in [true, false] {
         for wide in [SIGN, WAVE] {
             let still = std.text.repeat(if dots { "⠤" } else { "." }, wide)
@@ -54,7 +53,7 @@ test "only where work goes on it rolls, and the form alone tells that" {
     for phase in AT_REST { assert !rolls(phase) }
 }
 
-test "the wave stands still, and keeps its form, for who wants less movement, and rolls on where another window has the keys" {
+test "the heartbeat stands still, and keeps its form, for who wants less movement, and goes on where another window has the keys" {
     let app = ready(100)
     for (motion, away) in [(true, false), (false, false), (true, true)] {
         app.settings.motion = motion
@@ -77,7 +76,7 @@ test "a lead that rests while its helpers work has the sign at its name, and one
     }
 }
 
-test "a lead whose helpers only wait has a flat line, and it rolls once one of them works" {
+test "a lead whose helpers only wait has a flat line, and it beats once one of them works" {
     let paused = vitals.core.Agent { parent: "a", paused: true, resumes: 99_000_000, ..some_agent("h", "queued") }
     let tries = vitals.core.Agent { phase: "retries", phase_of: vitals.core.Event.retry(0, 60_000, 2, 10).detail, phase_from: 9000, updated: 9000, heard: 9000, parent: "a", ..some_agent("h", "working") }
     for (helper, moves) in [(paused, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "needs_you") }, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "queued") }, false), (tries, false), (vitals.core.Agent { parent: "a", ..some_agent("h", "working") }, true)] {
@@ -90,7 +89,7 @@ test "a lead whose helpers only wait has a flat line, and it rolls once one of t
     }
 }
 
-test "one that has answered makes no wave while its command runs on, and the lists say since when" {
+test "one that has answered has no heartbeat while its command runs on, and the lists say since when" {
     let x = vitals.core.Agent { answered: true, behind: 1, behind_what: "Serve the page", behind_from: 5000, beats: "r1x2", updated: 9000, heard: 9000, ..some_agent("a", "working") }
     let app = App { pane: .Story }
     app.fit(120, 30, 10_000)
