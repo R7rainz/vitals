@@ -215,6 +215,8 @@ priv fn pump_lines(mut child: std.sys.IoChild, mut read: ClaudeRead, mail: std.s
 
 /// Waits in place of Claude Code until one of its commands has ended, and says so as it would. The daemon lets a new process go on with that.
 priv fn watch_commands(read: ClaudeRead, commands: Vec<vitals.core.Seen>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    // One ended just before, and Claude Code had no time to say so.
+    if commands.len() < read.behind { return emit(ended_behind(if read.behind == 1 { read.behind_all.clone() } else { [] }, commands.len() + 1, 0)) }
     if commands.is_empty() { return }
     let ended: Option<u64> = .None
     while ended is .None {

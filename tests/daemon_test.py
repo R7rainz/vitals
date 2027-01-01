@@ -1593,6 +1593,20 @@ if prompt == "later": until("answers")
         self.assertTrue(self.until(lambda: self.agent(chat)["proof"] == "proved"))
         self.assertEqual(modes(), ["auto", "auto"])
 
+    def test_a_command_that_ends_just_before_a_switch_is_not_forgotten(self):
+        """Claude Code had no time to say that it ended."""
+        runs = self.claude_that(self.BEHIND.replace("command.poll() is not None:", "command.poll() is not None and False:") + """
+if prompt == "one": stay()
+""")
+        chat = self.new("one")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
+        command = self.read(f"{self.home}/cfg-command")
+        self.put("cfg-ends", "yes")
+        self.assertTrue(self.until(lambda: not self.lives(command)))
+        self.switch(chat, "ask")
+        self.assertTrue(self.until(lambda: len(runs()) == 1))
+        self.assertEqual((self.wait(chat, "idle")["behind"], runs()[-1]["mode"], [e["text"] for e in self.events(chat, "woke")]), (0, "manual", ["The command in the background ended: Watch the CI run"]))
+
     def test_a_new_process_that_goes_on_gets_no_more_than_the_old_one_had(self):
         """The chat is in `auto`, but its turn was asked for by an agent in `ask`. Then the project is trusted no longer."""
         runs = self.claude_that(self.BEHIND + """
