@@ -68,7 +68,9 @@ struct Code {
 }
 
 /// The next line in colour.
-fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
+fn Code.line(mut c: Code, shown: str) -> Vec<Piece> {
+    // A tab is shown as blanks of two bytes (`clean`). To look at, they are as many usual ones, so every place in it is the same.
+    let line = if shown.contains("\u{a0}") { shown.replace("\u{a0}", "  ") } else { shown.clone() }
     let out: Vec<Piece> = []
     let known = c.tongue < TONGUES.len()
     let comment = if known { TONGUES[c.tongue].comment.clone() } else { "" }
@@ -82,8 +84,8 @@ fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
     let at: u64 = 0
     if c.tongue == YAML && c.until.is_empty() && lead(line) is .Some(found) {
         let (from, end, ink) = found
-        if from > 0 { out.push(Piece { text: line[0..from].clone() }) }
-        out.push(Piece { text: line[from..end].clone(), ink })
+        if from > 0 { out.push(Piece { text: shown[0..from].clone() }) }
+        out.push(Piece { text: shown[from..end].clone(), ink })
         at = end
         start = end
     }
@@ -93,13 +95,13 @@ fn Code.line(mut c: Code, line: str) -> Vec<Piece> {
             at = end
             continue
         }
-        if at > start { out.push(Piece { text: line[start..at].clone() }) }
-        out.push(Piece { text: line[at..end].clone(), ink })
+        if at > start { out.push(Piece { text: shown[start..at].clone() }) }
+        out.push(Piece { text: shown[at..end].clone(), ink })
         if ink is .Str { c.starts = false }
         at = end
         start = end
     }
-    if start < line.len() { out.push(Piece { text: line[start..].clone() }) }
+    if start < line.len() { out.push(Piece { text: shown[start..].clone() }) }
     // A command goes on below a `\`.
     c.starts = !line.ends_with("\\")
     out
