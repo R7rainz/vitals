@@ -49,7 +49,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
-- What you have typed and not sent stays in its window. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, the next one still offers you its text.
+- What you have typed and not sent stays in its window. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, one that you open later still offers you its text.
 - After an update, every open window becomes the new version by itself, in the same chat and with what you had typed. Before, a window from before the update could go on for hours and show messages as waiting that had long been answered.
 - In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second.
 - In the themes `gruvchad` and `gruvbox` a warning and the branch are orange now, so they no longer look like an agent that asks you something.

@@ -37,3 +37,54 @@ test "a text stays with the window that has it in its box, and the next one find
         }
     }
 }
+
+/// A window that opens now, or goes on for the one that handed `drafts` on.
+priv fn opened(drafts: Map<str, str>) -> App { App { now: 10_000, on_disk: drafts.clone(), drafts: drafts.clone() } }
+
+priv fn App.types(mut a: App, home: str, id: str, text: str) needs { std.sys.Fs } {
+    a.set_draft(id, text)
+    a.save_drafts(home, true)
+}
+
+test "two windows with a text for the same chat keep both, whatever one of them does with its own" {
+    provide { std.sys.Host } {
+        for id in ["", "a"] {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = tmp.path().clone()
+            let (one, two) = (opened(Map.new()), opened(Map.new()))
+            one.types(home, id, "half a thought")
+            two.types(home, id, "say")
+            two.types(home, id, "say hello")
+            assert load_drafts(home).len() == 2
+            // The second one sends it. The first believes that its own is safe, and it is.
+            two.types(home, id, "")
+            assert one.unsaved.is_empty() && load_drafts(home).len() == 1 && free_drafts(home).get_cloned(id) == .Some("half a thought")
+            // Now the first one does, and the second goes on with what it has.
+            two.types(home, id, "another")
+            one.types(home, id, "")
+            two.types(home, id, "another one")
+            assert load_drafts(home).len() == 1 && free_drafts(home).get_cloned(id) == .Some("another one")
+            // Both are gone with a text in their box: each is found, one after the other.
+            one.types(home, id, "the last")
+            let found: Vec<str> = []
+            for _ in 0..2 {
+                let next = opened(free_drafts(home))
+                found.push(next.unsent(id))
+                next.types(home, id, "")
+            }
+            found.sort()
+            assert found == ["another one", "the last"] && load_drafts(home).is_empty()
+            // A new version knows its own again, so what it sends leaves nothing behind.
+            one.types(home, id, "")
+            two.types(home, id, "")
+            one.types(home, id, "x")
+            two.types(home, id, "y")
+            two.hand_on_drafts(home)
+            let new = opened(take_drafts(home))
+            assert new.unsent(id) == "y"
+            new.types(home, id, "")
+            assert load_drafts(home).len() == 1 && load_drafts(home).get_cloned(id) == .Some("x")
+        }
+    }
+}

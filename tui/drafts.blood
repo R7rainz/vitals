@@ -12,14 +12,34 @@ pub fn load_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
     std.json.decode<Map<str, str>>(std.sys.Fs.read_text("$home/drafts.json") ?? "{}") ?? Map.new()
 }
 
+/// Two windows can each have a text for the same chat, or each one for a new chat. The first lies under the id of the chat, the next one under
+/// "id~1" and so on, so none writes over another.
+const NEXT: str = "~"
+
 /// Those that stand in the box of no other window. The person would have such a text in two boxes, and could send it twice. When that window is
-/// gone, also by a crash, the next one finds it.
+/// gone, also by a crash, the next one finds it. Of several for one chat it takes one, and the others wait.
 // shortcut: while a window becomes a new version, about 0.6 s, nobody holds its box, so one that opens just then takes its text too. When somebody
 // meets that, leave out here what lies in a fresh file of `own_drafts`.
 fn free_drafts(home: str) -> Map<str, str> needs { std.sys.Fs } {
-    let all = load_drafts(home)
-    for id in [k.clone() for k in all.keys()] { if vitals.core.is_typed(home, name_of_box(id)) { let _ = all.remove(id) } }
-    all
+    let out: Map<str, str> = Map.new()
+    for (at, text) in load_drafts(home).entries() {
+        let id = std.text.split(at, NEXT)[0].clone()
+        if (at == id || !out.contains(id)) && !vitals.core.is_typed(home, name_of_box(id)) { out.insert(id, text.clone()) }
+    }
+    out
+}
+
+/// Where the text of chat `id` lies that this window last put or found there, else a place that no other window has. It goes by the text, so a
+/// window never takes away what another one wrote.
+priv fn draft_place(all: Map<str, str>, id: str, kept: str) -> str {
+    for (at, text) in all.entries() { if text == kept && std.text.split(at, NEXT)[0] == id { return at.clone() } }
+    let at = id.clone()
+    let n: u64 = 0
+    while all.contains(at) {
+        n += 1
+        at = "$id$NEXT$n"
+    }
+    at
 }
 
 priv fn name_of_box(id: str) -> str { if id.is_empty() { vitals.core.NEW_CHAT.clone() } else { id.clone() } }
@@ -66,10 +86,14 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
     a.saved_at = a.now
     // Another window may have saved some too, so only those that changed here are replaced.
     let all = load_drafts(home)
-    for id in a.unsaved.items_view() { if a.drafts.get_cloned(id) is .Some(text) { all.insert(id.clone(), text) } else { let _ = all.remove(id) } }
+    for id in a.unsaved.items_view() {
+        let at = draft_place(all, id, a.on_disk.get_cloned(id) ?? "")
+        if a.drafts.get_cloned(id) is .Some(text) { all.insert(at, text) } else { let _ = all.remove(at) }
+    }
     try {
         write_own("$home/drafts.json", std.json.encode(all))?
         a.unsaved.clear()
+        a.on_disk = a.drafts.clone()
         a.save_failed = false
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -79,13 +103,13 @@ pub fn App.save_drafts(mut a: App, home: str, last: bool) needs { std.sys.Fs } {
     }
 }
 
-/// What this window alone knows, for the new version in it, which has the same process id. `drafts.json` has one text for each chat and one for
-/// all new ones, so of two windows that change together one would lose its text, and find that of the other in its box.
+/// What this window alone knows, for the new version in it, which has the same process id. In `drafts.json` nobody could tell its texts from
+/// those of other windows that change with it.
 priv fn own_drafts(home: str) -> str needs { std.sys.Process } { "$home/drafts-${std.sys.Process.pid()}.json" }
 
 fn App.hand_on_drafts(a: App, home: str) needs { std.sys.Fs, std.sys.Process } { let _ = try write_own(own_drafts(home), std.json.encode(a.drafts)) }
 
-/// Takes them, once. If they could not be written, what the windows share has to do.
+/// Takes them, once. If they could not be written, it is like any window that opens.
 fn take_drafts(home: str) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } {
     let path = own_drafts(home)
     let own = std.json.decode<Map<str, str>>(std.sys.Fs.read_text(path) ?? "") ?? free_drafts(home)

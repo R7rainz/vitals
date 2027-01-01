@@ -310,7 +310,7 @@ class Install(unittest.TestCase):
         self.app.keys("step say", tui_test.ENTER)
         self.see(self.app, "Test answer from one")
         chat = self.call("GET", "/api/state")["agents"][0]["id"]
-        # Two on one chat, and two new ones, which have one place in drafts.json as well.
+        # Two on one chat, and two new ones.
         windows = [self.app, self.another(words=("resume", chat)), self.another(words=("new",)), self.another(words=("new",))]
         texts = ["apples for one", "pears for two", "plums for three", "cherries for four"]
         for app, text in zip(windows, texts):

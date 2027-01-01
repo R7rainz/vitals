@@ -571,7 +571,10 @@ print(json.dumps({{"type": "result", "is_error": False, "result": "Understood"}}
         shown = self.see(second, "Write to step mauve")
         for text in ("for this chat", "for a new one"):
             self.assertNotIn(squeeze(text), shown)
-        # A window without text takes none from the others when it ends.
+        # One that sends its own text for the same chat takes none of the others away, and neither does its end.
+        second.keys("step two", ENTER)
+        self.until(lambda: "step two" in self.said(self.call("GET", "/api/state")["agents"][0]["id"]))
+        self.see(second, "Write to step mauve")
         second.keys(ESC, "q")
         self.assertEqual(second.end(), 0)
         os.kill(first.pid, signal.SIGKILL)
