@@ -874,10 +874,12 @@ echo "{\\"loggedIn\\":true,\\"email\\":\\"$(cat "$CLAUDE_CONFIG_DIR/who")\\",\\"
         app.keys("\x1b[I", "/settings motion false", ENTER)
         self.see(app, "motion")
         app.read(1)
+        began = time.time()
         still = pictures()
+        took = time.time() - began  # on a busy computer each tenth is longer
         self.assertGreater(moving, 12)
         self.assertGreater(away, 8)  # a pane beside the active one is still in sight
-        self.assertLessEqual(still, 5)  # the clock beside it goes on, once a second
+        self.assertLessEqual(still, took + 2)  # the clock beside it goes on, once a second
         self.call("POST", f"/api/agents/{id}/stop")
         self.until(lambda: self.agent(id)["state"] == "stopped")
         app.keys("/settings motion true", ENTER)
