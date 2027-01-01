@@ -28,6 +28,8 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Changed
 
+- Ask for something new while an agent is busy, and it can give that to a helper instead of making you wait. It can also have a helper review its own work. It does not split one job by itself yet: write `/team` in front for that.
+- An agent hears of a quick helper at once, also while another one still works on something else, and of a helper that left a server running.
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
 - The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - Agents no longer wait because the computer is busy. All of them work at the same time, however many commands run, and still behind your own programs. Before, a busy or warm computer held each command for up to 4 minutes.

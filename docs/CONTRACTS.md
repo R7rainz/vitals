@@ -482,6 +482,9 @@ A lead is woken once for all that one turn of it asked for, when nothing of that
 What another turn asked for holds nothing up, and is named in the report as not done yet. So a lead can be `idle` with an answer while helpers still work.
 Each finished turn of a helper is reported once (`Hub.collect`).
 
+A helper that has answered counts as done, also when a command that it started still runs, such as a server. The report says so. If the helper goes on
+by itself once that command has ended (`woke`), its new answer is reported too. A helper that waits for its result starts with the first answer.
+
 ## Helpers that wait for others
 
 `after` in `POST /api/agents` names helpers of the same lead that must finish first. The new one is `queued`, `Agent.after`

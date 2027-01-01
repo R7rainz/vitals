@@ -132,7 +132,7 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     fn collect(parent: str) -> Vec<Agent> fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(state, { mut s =>
             let mine = s.agents.values().filter { a => a.parent == parent }
-            let open = [a.asked_in for a in mine if a.is_busy() || (a.asked_by == parent && a.is_pending())]
+            let open = [a.asked_in for a in mine if (a.is_busy() && !a.answered) || (a.asked_by == parent && a.is_pending())]
             let ready = [Agent { reported: a.turns, ..a.clone() } for a in mine if a.asked_by == parent && a.turns > a.reported && !open.contains(a.asked_in)]
             for a in ready {
                 s.agents.insert(a.id.clone(), a.clone())
@@ -202,7 +202,7 @@ priv fn wait_over(ids: Vec<str>, all: Vec<Agent>) -> Option<str> {
         }
         if a.state == "failed" { return .Some("${a.name} failed") }
         if a.state == "stopped" { return .Some("${a.name} was stopped") }
-        if !a.is_finished() { return .Some("${a.name} was closed before it had finished") }
+        if !a.is_finished() && !a.answered { return .Some("${a.name} was closed before it had finished") }
     }
     if open { .None } else { .Some("") }
 }
