@@ -73,6 +73,8 @@ pub struct ClaudeRead {
     pub behind: u64 = 0
     pub behind_what: str = ""
     pub ended: str = ""
+    /// What all of them do, the oldest first.
+    pub behind_all: Vec<str> = []
     /// Whether all it has to do is to shorten the conversation. Then what it says about that is kept for `ended_short`: that it did, under
     /// which id the short one goes on, whether it is a whole summary, whether it said what that used, and its last words.
     pub shortens: bool = false
@@ -252,13 +254,16 @@ fn phase_of(block: std.json.Value) -> Option<vitals.core.Event> {
 
 priv fn read_behind(mut read: ClaudeRead, v: std.json.Value, mut out: Vec<vitals.core.Event>) {
     let .Some(tasks) = v.get_view("tasks") else { return }
-    let (newest, had): (u64, u64) = (0, read.behind)
+    let had = read.behind
     read.behind = tasks.len()
-    for i in 0..tasks.len() {
-        let .Some(task) = tasks.at_view(i) else { continue }
-        if number_at(task, "start_time") < newest { continue }
-        newest = number_at(task, "start_time")
-        read.behind_what = clip(text_at(task, "description"), 300)
+    let all: Vec<(u64, str)> = []
+    for i in 0..tasks.len() { if tasks.at_view(i) is .Some(task) { all.push((number_at(task, "start_time"), clip(text_at(task, "description"), 300))) } }
+    all.sort_by { a, b => a.0.cmp(b.0) }
+    read.behind_all = [x.1.clone() for x in all]
+    let newest: u64 = 0
+    for (start, what) in all {
+        newest = start
+        read.behind_what = what.clone()
     }
     // It said how one ended just before this, and goes on with that a moment later.
     let ended = if read.behind < had { read.ended.clone() } else { "" }

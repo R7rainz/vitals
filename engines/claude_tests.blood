@@ -354,3 +354,22 @@ test "a message that comes twice under its number is read once" {
     b.add(Note { id: 1, text: "x" })
     assert [n.id for n in b.new_since([])] == [2]
 }
+
+test "a command that outlived Claude Code is called by its name when it is known which one ended" {
+    for (names, many, i, left, newest, why) in [
+        ("Serve,Watch the CI run", 2u64, 1u64, "1", "Serve", "The command in the background ended: Watch the CI run"),
+        ("Serve,Watch the CI run", 2, 0, "1", "Watch the CI run", "The command in the background ended: Serve"),
+        ("Serve", 1, 0, "0", "", "The command in the background ended: Serve"),
+        // One of them has ended since it told the names.
+        ("Serve,Watch the CI run,Test", 2, 0, "1", "Test", "One of the commands in the background ended"),
+    ] {
+        let e = ended_behind(names.split(","), many, i)
+        assert e.kind == "behind" && e.call == left && e.text == newest && e.why == why
+    }
+    let read = ClaudeRead { account: "a" }
+    let _ = translate(mut read, r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"description":"Watch the CI run","start_time":20},{"description":"Serve","start_time":10}]}"#)
+    assert read.behind_all == ["Serve", "Watch the CI run"]
+    let b = Notebook {}
+    b.add(Note { id: 0, text: "", hold: true })
+    assert b.holds && b.unread.is_empty()
+}

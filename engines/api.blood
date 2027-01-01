@@ -128,14 +128,20 @@ priv fn Talk.remember(mut t: Talk, lines: Vec<str>) needs { std.sys.Fs } fails {
 /// says `done` with each answer, and goes on with the next message or with what a command brought.
 priv fn converse(mut t: Talk, session: str, mail: std.sync.Shared<std.sync.Mutex<Notebook>>, mut beside: Beside) needs { std.sys.Host, std.tasks.Tasks } fails { Halt, std.sys.IoError } {
     let step: u64 = 0
-    let (begun, rests) = (false, false)
+    let (begun, rests, holds) = (false, false, false)
     while step < MAX_STEPS {
+        // From here on nothing goes on in this process, which may do more than the chat by now.
+        if rests && !holds && std.sync.Shared.with_mutex(mail, { b => b.holds }) {
+            holds = true
+            emit(vitals.core.Event { kind: "held" })
+        }
         beside.look()
         let ended = std.mem.take(mut beside.ended)
         for (what, out) in ended { t.remember([user_line(without_key(ended_text(what, out), t.key))])? }
         // Only then, because this process may be ended for it, see `go_on_anew` in daemon/behind.blood.
         if rests && ended.get_cloned(0) is .Some(first) {
             emit(t.begins(session, "The command in the background ended: ${first.0}"))
+            if holds { return }
             step = 0
             rests = false
         }

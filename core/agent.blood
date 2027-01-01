@@ -138,11 +138,16 @@ pub struct Setup {
 /// Whether a turn is running or about to run.
 pub fn Agent.is_busy(a: Agent) -> bool { a.state == "working" || a.state == "queued" }
 
-/// The mode of what it does now, when `picked` is set for it. A turn that has begun ends as it began. One that still waits takes the stricter of
-/// both, and behind an answer nothing goes on with more than was picked. A turn may ask the person something and work on: then only its phase tells that it runs.
+/// The mode of what it does now, when `picked` is set for it. A turn that has begun ends as it began. One that still waits or whose work is being
+/// checked takes the stricter of both, and behind an answer nothing goes on with more than was picked.
 pub fn Agent.runs_in(a: Agent, picked: str) -> str {
     if a.turn_mode.is_empty() || a.answered { return picked.clone() }
-    if a.state == "working" || !a.phase.is_empty() || a.asks_step { a.turn_mode.clone() } else if a.state == "queued" { stricter(a.turn_mode, picked) } else { picked.clone() }
+    if a.is_in_turn() { a.turn_mode.clone() } else if a.is_busy() { stricter(a.turn_mode, picked) } else { picked.clone() }
+}
+
+/// Whether its engine is at a turn, from its beginning to its answer. A turn may ask the person something and work on: then only its phase tells.
+pub fn Agent.is_in_turn(a: Agent) -> bool {
+    !a.answered && (a.asks_step || !(a.phase is "" | "prepares" | "checks") || (a.state == "working" && a.phase != "checks"))
 }
 
 /// The same, or that turn waits for the person's word on its next step.
@@ -334,6 +339,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             if a.answered && !a.is_asking() { a.doing = behind_text(a.behind, e.text) }
         }
         "wake" => a.wakes = std.num.parse_u64(e.detail) ?? 0
+        // Here its turn begins. Each change of the mode is recorded before this and counts, or after it and waits for the next turn.
+        "phase" => { if !e.mode.is_empty() { a.turn_mode = stricter(a.mode, e.mode) } }
         "copy" => {
             a.project = a.dir.clone()
             a.dir = e.detail.clone()

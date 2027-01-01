@@ -258,7 +258,8 @@ Shift+Tab changes the mode. The last row begins with it.
 
 <details><summary>More about the three modes</summary>
 
-- **It counts from your next message.** A turn that runs now ends as it began. Until then the last row says `auto, then plan`. An agent that has answered and only waits for a command goes on after that in the new mode, when the new one allows less.
+- **It counts from the next turn on.** One that runs now goes on as it began until its answer. The last row says `auto, then plan` until then, and the chat says it too when the new mode allows less. Stop ends that turn at once.
+- **After that answer the new mode counts for everything.** An agent that only waits for a command goes on in the new mode when that allows less. In `plan` the project's check does not run either. The next turn in `auto` or `ask` makes up for it.
 - **A message never gets more freedom than the mode you saw when you sent it.** That holds also when it waits for a running turn, for an account or for the connection, and when you pick another mode meanwhile. After a stop or a crash you start the work again yourself, with a message or with `o`. Then the mode of that moment counts, also for what the agent had not read yet.
 - **Each chat has its own mode**, and its helpers work in the same one. New chats start as `/settings mode` says. `/mode plan` does the same as Shift+Tab.
 - **What one agent asks of another gets no more freedom than the agent that asks.** While a turn runs in `ask`, whoever it writes to asks you too. A reminder and the results of helpers wake a chat in the mode it has then.
