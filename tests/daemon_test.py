@@ -1450,6 +1450,20 @@ say(type="assistant", message={"content": [{"type": "text", "text": "The answer 
             self.assertEqual(["The answer to " + p in given for p in ("mix", "taste", "bake")], [not later, who != "the person", True], given)
             self.put("cfg-baked", "")
 
+    def test_a_lead_hears_what_became_of_a_word_that_its_helper_read_while_it_worked_for_the_person(self):
+        self.claude_that(self.HEARS + 'if prompt == "taste": hear()\n' + self.PIECES)
+        lead = self.wait(self.new("go"), "idle")["id"]
+        helper = self.helper(lead, "mix")
+        self.assertTrue(self.until(lambda: self.reports(lead), seconds=10))
+        self.wait(lead, "idle")
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "taste"})
+        self.wait(helper, "working")
+        self.call("POST", f"/api/agents/{helper}/prompt", {"text": "More salt", "from": lead})
+        self.wait(helper, "idle")
+        self.assertEqual([(e["text"], e["why"]) for e in self.events(helper, "read")], [("More salt", lead)])
+        self.assertTrue(self.until(lambda: len(self.reports(lead)) == 2, seconds=10), "the lead was not told")
+        self.assertEqual(self.told(lead, "mix", "taste"), [1, 1], self.reports(lead))
+
     def test_a_lead_that_was_stopped_hears_of_its_helpers_when_the_person_writes_again(self):
         self.claude_that(self.PIECES)
         lead = self.wait(self.new("go"), "idle")["id"]

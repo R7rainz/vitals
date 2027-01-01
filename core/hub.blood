@@ -106,7 +106,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             stored.ts = now_ms()
             stored.seq = if e.is_saved() { a.last_seq + 1 } else { a.last_seq }
             // The first work of a helper may have waited for others, and belongs to the turn that made it.
-            if e.kind == "user" && !a.parent.is_empty() && e.why == a.parent && (a.turns > 0 || a.asked_in == 0) { a.asked_in = turns_of(s.agents, a.parent) }
+            let asks = e.kind == "user" && (a.turns > 0 || a.asked_in == 0) || e.kind == "read" && a.asked_by != a.parent
+            if asks && !a.parent.is_empty() && e.why == a.parent { a.asked_in = turns_of(s.agents, a.parent) }
             a.apply(stored)
             // The event goes first, and memory follows it at once. Otherwise its number would be used again.
             if stored.is_saved() {

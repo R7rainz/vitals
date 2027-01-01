@@ -31,6 +31,24 @@ test "what a helper did stays due, whoever gives it other work before its lead h
     }
 }
 
+test "a helper that reads a word of its lead while it works for the person owes the lead what comes of it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            Hub.add(Agent { id: "lead", name: "lead", dir: "/" })?
+            for _ in 0..3 { let _ = Hub.record(Event { kind: "user", agent: "lead", why: "you" })? }
+            for (id, from, hears) in [("one", "lead", true), ("two", "other", false), ("three", "you", false)] {
+                Hub.add(Agent { id: id.clone(), name: id.clone(), dir: "/", parent: "lead", asked_in: 1 })?
+                for (kind, why) in [("user", "you"), ("read", from.clone()), ("done", "")] { let _ = Hub.record(Event { kind: kind.clone(), agent: id.clone(), why: why.clone() })? }
+                // It belongs to what the lead does now, and not to the turn that made the helper.
+                assert [(h.id.clone(), h.asked_in) for h in Hub.collect("lead")?] == (if hears { [(id.clone(), 3)] } else { [] })
+                assert Hub.collect("lead")?.is_empty()
+            }
+        }
+    }
+}
+
 test "the same work that goes on is one piece, with what it came to in the end" {
     for (end, why, next) in [("need", "", "you"), ("stopped", "cut_off", "you"), ("paused", "", "lead"), ("done", "", "reminder:m1")] {
         let a = baker()
