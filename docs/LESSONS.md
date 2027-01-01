@@ -274,3 +274,10 @@ start one.
   project's own `compact` comes before its own. Ask for something that only the right answer has, and give a run no more settings than it needs.
 - **A stop in the very moment of a swap made the chat say the opposite of the truth.** The new conversation counted by one event or file, and "it was shortened"
   came with the next. Whatever has to be true together goes into one event, and nothing is written over what the event before still needs.
+- **Two windows that became a new version together lost one of their texts.** `drafts.json` had one text for a chat and one for all new ones, and only the
+  memory of each window told them apart. What a program hands on to the next one goes where nobody else writes. Test it with two that both have something.
+- **A new window had the unsent text of one that was still open.** `drafts.json` was made for a window that is gone, and nobody asked whether it is. A lone
+  letter in a box, once in 85 runs, was the only sign. Before you read what another process left, ask whether it still has it: with a lock, not a pid.
+- **A text on the disk was gone although its window had saved it and lost nothing itself.** Another window on the same chat sent its own, which cleared the
+  one place both wrote to, and the first had no reason to write again. In a file of several writers each has a place of its own, and takes away only what
+  it put there. Test it with one that stands still while the other one goes on.

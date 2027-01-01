@@ -18,8 +18,19 @@ test "every kind of colour finds the nearest one of the theme" {
     }
 }
 
+test "a code with colons is one thing, and the colour of a line under a text is none of the text" {
+    for (code, ink) in [
+        ("38:2::255:0:0", Ink.Bad), ("38:2:0:255:0:0", .Bad), ("38:2:255:0:0", .Bad), ("38:5:10", .Good), ("38:2::255:0:0;1", .Bad), ("38;2;255;0;0;2", .Soft)
+        ("4:2", .Quiet), ("4:1", .Quiet), ("4:3;31", .Bad), ("58;5;1", .Quiet), ("58;2;2;1;31", .Quiet), ("58:5:1", .Quiet), ("58:2::1:2:31;32", .Good), ("58;5;1;32", .Good), ("48:2::255:0:0", .Quiet)
+        ("38", .Soft), ("38:", .Soft), (":", .Quiet), ("38;2", .Soft), ("38:2::", .Soft)
+    ] {
+        let (text, tints) = untinted("\u{1b}[${code}mx")
+        assert text == "x" && "$code ${if tints.is_empty() { Ink.Quiet } else { tints[0].ink }}" == "$code $ink"
+    }
+}
+
 test "nothing a terminal obeys gets through, however it is hidden" {
-    let parts = ["\u{1b}", "[", "\u{1b}[", "31", ";", "m", "\u{1b}]0;x", "\u{7}", "\u{9b}", "a", "\n", "\t", "\u{1b}[31m", "\u{1b}[2J", "é", "漢", "\u{1b}P", "\u{1b}\\"]
+    let parts = ["\u{1b}", "[", "\u{1b}[", "31", ";", ":", "38", "58", "2", "m", "\u{1b}]0;x", "\u{7}", "\u{9b}", "a", "\n", "\t", "\u{1b}[31m", "\u{1b}[2J", "é", "漢", "\u{1b}P", "\u{1b}\\"]
     let seed: u64 = 3
     for _ in 0..5000 {
         let text = ""

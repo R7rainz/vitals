@@ -53,7 +53,12 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
+- Text that stands unsent in the message box of a window stays there. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, one that you open later still offers you its text.
+- After an update, every open window becomes the new version by itself, in the same chat and with what you had typed. Before, a window from before the update could go on for hours and show messages as waiting that had long been answered.
 - In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second.
+- In the themes `gruvchad` and `gruvbox` a warning and the branch are orange now, so they no longer look like an agent that asks you something.
+- In a small window the message box stands free beside the list, and the menu of keys covers the list below it.
+- Code that is indented with tabs has its colours, and what a program prints in a newer way of writing colours shows the right ones.
 - The question whether you trust a project hides passwords better and shows better what its servers start. A long password after `--password`, `--secret` or `--token` is hidden whatever it looks like, and so is one within options such as `JAVA_OPTS`, while the rest of them stays readable. Names such as `KEYCLOAK_URL` and `XCODE_PATH` are no longer taken for secrets. However long the settings are, you see the program and the package of a server, and how much was left out. In a small window, a server with many settings no longer pushes the next one out of sight, and a yes counts only when every server has a row on the screen.
 - `/usage` counts what a chat with a Claude login cost only once. Before, each message was booked with the cost of the whole conversation so far, so a long chat showed several times too much. The tokens were right. What was booked wrongly stays, and is gone from `/usage` after 7 days.
 - When your terminal cannot open a pane for a helper just then, such as with the lid closed, that no longer looks as if the helper had failed. It works on, and Vitals tries again after a minute, then more and more rarely. Before, no helper got a pane any more until you opened Vitals again.

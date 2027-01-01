@@ -519,7 +519,9 @@ A lead closes a helper with `stop_helper` once that has finished. On one that wo
 second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
 has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
 deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
-`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. When a lead is faster than that lock, the app opens the chat
+`<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. In the same way `.typed.lock` there, or in `<home>` for a chat
+that has not begun, says that unsent text stands in its box, and an app that opens leaves that text in `drafts.json` to it. A second
+app's text for the same chat lies there under `<id>~1`, with `.typed~1.lock`, and each app takes away only its own. When a lead is faster than that lock, the app opens the chat
 again. No tool deletes. A closed lead opens by itself when one of its helpers brings a result.
 
 The person can close every chat in which no turn runs. An open question stays in it, but one about a step (`asks_step`) belongs to a turn that
@@ -576,7 +578,8 @@ with the first line of that answer. The same answer is never told twice, and in 
 **An app** tells with `POST /api/apps/{id}` where it is, whenever that changes and after every connection. `agents` are the chats in sight, the one in use
 first. `front` is whether the person is in this window, and only true in a terminal that tells when they leave (`CSI ? 1004 h`). `app` is the Mac app
 of that terminal. `pane` is an app that was opened for one chat. `used` is when the person last pressed a key or moved the mouse there, told again
-after 10 seconds at the earliest. An app whose stream has ended counts no more.
+after 10 seconds at the earliest. An app whose stream has ended counts no more, and one that became a new version by itself comes back with the
+`used` it had.
 
 **A chat in sight** is not told about, except for what no setting turns off. It counts only when the window has `front`, was used within the last 60
 seconds, and on a Mac belongs to the app in front, which `lsappinfo` says without any permission. When that says nothing, the person is told.
