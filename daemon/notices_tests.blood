@@ -15,7 +15,12 @@ test "a lead is at rest when nothing of its helpers is still to come" {
         // Asked by the person themselves, left behind by a Stop, cut off, of somebody else, or open since before the person asked for this.
         for h in [vitals.core.Agent { asked_by: "you", ..aide("working") }, vitals.core.Agent { reported: 0, updated: 50, ..aide("stopped") }, vitals.core.Agent { reported: 0, cut_off: true, ..aide("stopped") }, vitals.core.Agent { parent: "b", asked_by: "b", ..aide("working") }, vitals.core.Agent { updated: 50, ..aide("needs_you") }] { assert rests_with([h.clone()]) }
         // What may take forever, and what it keeps from the lead.
-        for h in [vitals.core.Agent { answered: true, reported: 0, ..aide("working") }, vitals.core.Agent { wakes: 9, reported: 0, ..aide("idle") }] { assert rests_with([h.clone()]) && rests_with([h.clone(), unread.clone()]) }
+        let reminded = vitals.core.Agent { wakes: 9, reported: 0, ..aide("idle") }
+        assert rests_with([reminded.clone()]) && rests_with([reminded.clone(), unread.clone()])
+        // The lead hears at once of one that answered, whatever that left running, and of what it did before the person wrote to it.
+        let answered = vitals.core.Agent { answered: true, ..aide("working") }
+        assert rests_with([answered.clone()]) && !rests_with([answered.clone(), unread.clone()]) && !rests_with([vitals.core.Agent { reported: 0, ..answered.clone() }])
+        assert !rests_with([vitals.core.Agent { asked_by: "you", unheard: [vitals.core.Piece { at: 3, how: "finished" }], ..aide("idle") }])
         // A turn that a helper's words started does not end the wait for another one that asks.
         assert !is_at_rest(vitals.core.Agent { asked_by: "helpers", ..asked_lead() }, 300, [aide("needs_you")])
     }
