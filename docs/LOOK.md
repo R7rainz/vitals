@@ -56,7 +56,9 @@ All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
 - **The message box** has an edge all around: in the accent while the person writes in it, and in the colour of a question while the agent asks. Its
   lower edge is the heartbeat.
 - **What opens** (commands, keys, pickers, forms, questions) has an edge with its title in it (`App.window`). A question has the colour of one.
-- **They cost one row** of the chat, the upper edge of the message box. The others stand in cells that are blank without them. Only the commands and the
+- **The window belongs to the chat.** The text begins 3 cells from the border and ends 3 before it (`AIR`), 2 without lines. One blank row stands above the
+  title, none under the last row, none around the message box, and one before each message. Blank cells that say nothing go to the answers of the agent.
+- **They cost nothing** of the chat. The upper edge of the message box stands where a blank row parts it without lines, and holds the note that a question goes on. The others stand in cells that are blank without them. Only the commands and the
   menu of keys give a few cells of their width for their edge.
 - **A window under 80 columns or 24 rows has none** (`App.has_lines`).
 
@@ -194,7 +196,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 
 
     you@example.com
-    5h limit  64%
+    5h limit  ▄▄▄▄▁▁  64%
 ```
 
 - Ctrl+L opens and closes it, also while typing, and its first row says so. It is remembered. Under 100 columns it is slim and closed by itself, and
@@ -341,10 +343,10 @@ vitals.widgets = "account limits tokens"
 |---|---|
 | `asks`, `working`, `failed`, `cut_off`, `queued`, `agents` | how many agents are in which state, and how many there are |
 | `account` | whose login this chat works with: the mail address, at most 32 cells, or the name of an API key. In a new chat, the one its first turn would take |
-| `limits` | how much of each limit of that account is used: `5h limit  64%`, and from 80% on until when |
+| `limits` | how much of each limit of that account is used: `5h limit  ▄▄▄▄▁▁  64%`, and from 80% on until when. The bar goes first where room is short |
 | `spend` | today's cost over all agents. With a subscription nothing is charged for it, so it is `today, worth`, and `today` with an API key |
 | `tokens` | what this chat has used |
-| `context` | how full the conversation of this chat is: `context  62% full`. From 85% on it is red and names `/compact`. When nobody says how much the model takes, only the tokens: `context  124k` |
+| `context` | how full the conversation of this chat is: `context  ▄▄▄▄▁▁  62%  76.0k left`. From 85% on it is red and names `/compact`. When nobody says how much the model takes, only the tokens: `context  124k` |
 | `computer`, `vitals`, `load` | the processor of the whole computer, the memory of Vitals itself, and that of the agents with all they started |
 
 - They stand at the foot of the list, one row each, two limits at most until the person picks some. With the list closed they stand in the last row, and

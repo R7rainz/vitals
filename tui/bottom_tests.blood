@@ -19,20 +19,20 @@ priv fn last_row(mut app: App, width: u64, height: u64) -> str {
 test "the last row has the mode, the model, the effort and the place, and keys only where they help" {
     let app = at_work(120, 40, "idle")
     let row = last_row(mut app, 120, 40)
-    assert row.starts_with("      auto   opus 5.6 high   shop   main   ") && row.ends_with("/ commands    Esc keys    Ctrl+L agents    Ctrl+O work") && row.str_width() == 114
+    assert row.starts_with("   auto   opus 5.6 high   shop   main   ") && row.ends_with("/ commands    Esc keys    Ctrl+L agents    Ctrl+O work") && row.str_width() == 117
     // While it works, the key that stops it.
     let busy = at_work(120, 40, "working")
     assert last_row(mut busy, 120, 40).contains("Ctrl+C stop    Ctrl+L agents")
     // Who has found the commands and writes needs no keys.
     app.used = [Used { name: "model", n: 1 }]
-    assert last_row(mut app, 120, 40) == "      auto   opus 5.6 high   shop   main"
+    assert last_row(mut app, 120, 40) == "   auto   opus 5.6 high   shop   main"
     // Once letters are keys, they stand there.
     app.writing = false
-    assert last_row(mut app, 120, 40).starts_with("      auto   opus 5.6 high ") && last_row(mut app, 120, 40).ends_with("Space all keys")
+    assert last_row(mut app, 120, 40).starts_with("   auto   opus 5.6 high ") && last_row(mut app, 120, 40).ends_with("Space all keys")
     // Without the keys the facts stay. The usual effort is no news.
     app.settings.hints = false
     app.agents[0].effort = ""
-    assert last_row(mut app, 120, 40) == "      auto   opus 5.6   shop   main"
+    assert last_row(mut app, 120, 40) == "   auto   opus 5.6   shop   main"
 }
 
 test "a narrow row drops keys first and cuts the branch, and is never wider than the window" {
@@ -52,20 +52,20 @@ test "a narrow row drops keys first and cuts the branch, and is never wider than
 test "the text stands on its heartbeat, with what waits over it" {
     let app = at_work(120, 40, "working")
     let rows = picture_of(mut app, 120, 40).split("\n")
-    assert rows[34].starts_with("    │  Write to Agent a") && rows[34].ends_with("│") && rows[33].starts_with("    ╭────") && rows[33].ends_with("╮") && rows[35].starts_with("    ╰⠤⠤⠤⠤") && rows[35].ends_with("⠤╯") && rows[32].trim().is_empty() && rows[36].trim().is_empty()
-    assert app.box_height() == 5
+    assert rows[37].starts_with(" │  Write to Agent a") && rows[37].ends_with("│") && rows[36].starts_with(" ╭────") && rows[36].ends_with("╮") && rows[38].starts_with(" ╰⠤⠤⠤⠤") && rows[38].ends_with("⠤╯") && rows[35].trim().is_empty()
+    assert app.box_height() == 3
     app.box.input.set_text("one\ntwo")
     app.fit(120, 40, 10_000)
     rows = picture_of(mut app, 120, 40).split("\n")
-    assert app.box_height() == 6 && rows[33].starts_with("    │ one") && rows[34].starts_with("    │ two")
+    assert app.box_height() == 4 && rows[36].starts_with(" │ one") && rows[37].starts_with(" │ two")
     app.outbox.push(Outgoing { id: "a", text: "Later" })
     app.fit(120, 40, 10_000)
-    assert app.box_height() == 7 && picture_of(mut app, 120, 40).split("\n")[31].starts_with("    ┃ sending: Later")
+    assert app.box_height() == 5 && picture_of(mut app, 120, 40).split("\n")[34].starts_with(" ┃ sending: Later")
     // What another agent sent has no such line.
     app.outbox = []
     app.reader.story.waiting.push(Waiting { from: "b", text: "Done" })
     app.fit(120, 40, 10_000)
-    let other = picture_of(mut app, 120, 40).split("\n")[31]
+    let other = picture_of(mut app, 120, 40).split("\n")[34]
     assert other.trim_start().starts_with("next, from ") && other.contains(": Done")
     // A very low window gives its row to the text.
     let low = at_work(60, 12, "working")

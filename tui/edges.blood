@@ -23,10 +23,16 @@ fn App.box_ink(a: App) -> Ink {
     if asks { .Need } else if a.is_writing() { .Live } else { .Rule }
 }
 
-/// Its upper edge.
-fn App.box_top(a: App, width: u64) -> Piece {
-    let before = a.before_line()
-    Piece { text: "${std.text.repeat(" ", before)}╭${std.text.repeat("─", std.u64.saturating_sub(width, 2 * before + 2))}╮", ink: a.box_ink() }
+/// Its upper edge, with `note` in it where there is one.
+fn App.box_top(a: App, width: u64, note: str) -> Vec<Piece> {
+    let (before, room) = (std.text.repeat(" ", a.before_line()), std.u64.saturating_sub(width, 2 * a.before_line() + 2))
+    if note.is_empty() || room < 8 { return [Piece { text: "$before╭${std.text.repeat("─", room)}╮", ink: a.box_ink() }] }
+    let words = ui.tokens.fit(note, room - 4, .Right)
+    [
+        Piece { text: "$before╭─ ", ink: a.box_ink() }
+        Piece { text: words.clone(), ink: .Ask }
+        Piece { text: " ${std.text.repeat("─", room - 3 - words.str_width())}╮", ink: a.box_ink() }
+    ]
 }
 
 /// Its lower edge is the heartbeat, between two corners.
