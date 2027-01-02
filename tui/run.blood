@@ -4,8 +4,6 @@ namespace vitals.tui
 
 /// Redraw at least this often, because the times on the screen move.
 const TICK_MS: u64 = 1000
-/// Between two steps of a text that moves because the mouse is behind its edge.
-const BEAT_MS: i64 = 50
 /// The longest that the first picture waits for the terminal to say its colours. One on this computer needs a few milliseconds.
 const ANSWER_MS: i64 = 100
 /// Asks for the colour of its text, and then for what every terminal answers. The terminal package asks for the one of its ground.
@@ -69,6 +67,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         defer std.sync.Channel.release(move typed)
         let beats = std.sync.Channel.new<i64>(1)
         defer std.sync.Channel.release(move beats)
+        let open = std.sync.Mutex.new<Vec<str>>([])
+        defer { let _ = std.sync.Mutex.into_inner(move open) }
         let mux = terminal.caps_from_env().mux
         let clipboard = Clipboard.here()
         let vars = std.sys.Env.vars()
@@ -84,7 +84,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
         let follow = Follow { was: if vitals.updates.source_of(program).is_empty() { vitals.core.mark_of(program) } else { "" } }
         let app = App { follow, look, start, port: port.to_u64(), here, user_home, old_draft: own.drafts.get_cloned("") ?? "", on_disk: own.drafts.clone(), drafts: own.drafts.clone(), list_open: view.list, last_open: view.agent.clone(), used: [Used { name: u.name.clone(), n: u.n } for u in view.used], told: view.told.clone(), version: version.clone(), last_version: view.version.clone(), view_saved: view, answers: 0, me: me.clone(), used_at: own.used_at, tells_focus: own.tells_focus, opening: true, fresh: true, writing: true, pane: .Story, beside }
         let status = scope {
-            let listener = fork { listen(at, me, news.sink()) }
+            let listener = fork { listen(at, me, open, news.sink()) }
             let batcher = fork { hand_over(news, inbox.sink(), waker) }
             let caller = fork { make_calls(at, clipboard, vars, calls, inbox.sink(), waker) }
             // Pictures and an update have a queue of their own, so none of them holds up a message.
@@ -111,12 +111,15 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     learn_zone(mut a)
                     // Before the frame, so a picture is there when its cells are.
                     tell_terminal(a.picture_codes())
+                    tell_terminal(a.put_back())
                     a.colour_caret(v.color_depth())
                     if a.answers >= ANSWERS { a.draw(mut v) }
+                    a.note_heart()
+                    a.drawn_at = a.now
                     if !a.beating && a.is_moving() { a.beating = beats.try_send(a.frame_ms().to_i64()) is .Ok(_) }
                     a.tell_where()
                     // A new size can open a timeline.
-                    send_calls(mut a, calls, panes, files)
+                    send_calls(mut a, open, calls, panes, files)
                     if a.shown() != a.shown_told {
                         a.shown_told = a.shown()
                         let _ = shown.try_send(a.shown_told.clone())
@@ -130,12 +133,14 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     let act = a.on_msg(msg)
                     if act is .Quit { tell_terminal(a.drop_pictures()) }
                     if a.calls.contains(Call.Raise) { tell_terminal(vitals.panes.RAISE) }
-                    send_calls(mut a, calls, panes, files)
+                    send_calls(mut a, open, calls, panes, files)
                     // Between two drawings, so it never lands inside one.
                     if a.to_terminal is .Some(text) {
                         let _ = try std.sys.Stdio.write_out(std.bytes.of_str(terminal.clip_seq_for(text, mux)).view_of())
                         a.to_terminal = .None
                     }
+                    tell_terminal(a.codes)
+                    a.codes = ""
                     ask_beat(mut a, beats)
                     act
                 },
@@ -146,7 +151,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     a.note_person(ev)
                     let act = a.on_event(ev, raw)
                     if act is .Quit { tell_terminal(a.drop_pictures()) }
-                    send_calls(mut a, calls, panes, files)
+                    send_calls(mut a, open, calls, panes, files)
                     ask_beat(mut a, beats)
                     act
                 },
@@ -197,9 +202,9 @@ priv fn learn_zone(mut a: App) needs { std.sys.Clock } {
 }
 
 priv fn ask_beat(mut a: App, beats: std.sync.Channel<i64>) {
-    if !a.beat { return }
-    a.beat = false
-    a.beating = beats.try_send(BEAT_MS) is .Ok(_)
+    if a.beat == 0 { return }
+    a.beating = beats.try_send(a.beat.to_i64()) is .Ok(_)
+    a.beat = 0
 }
 
 /// Says when a moment has passed, each time somebody asks.
@@ -234,7 +239,13 @@ priv fn App.learn_cells(mut a: App, home: str, size: (u64, u64), depth: std.sys.
     if dot_file(home) is .Some(dot) { tell_terminal(ask_code(dot)) }
 }
 
-priv fn send_calls(mut a: App, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>, files: std.sync.Channel<Call>) {
+priv fn send_calls(mut a: App, open: std.sync.Mutex<Vec<str>>, calls: std.sync.Channel<Call>, panes: std.sync.Channel<Call>, files: std.sync.Channel<Call>) {
+    // First: no event may be missed between what a `Load` brings and the first one that comes by itself.
+    let now = a.open_chats()
+    if now != a.open_told {
+        open.with { mut ids => ids = now.clone() }
+        a.open_told = now
+    }
     for c in a.calls {
         if c is .OpenPane { .. } | .Raise | .Leave | .GoToTmux { .. } { let _ = panes.try_send(c.clone()) } else if c is .Look { .. } | .Files { .. } | .OpenFile { .. } | .Picture { .. } | .Install | .LookAtProgram { .. } { let _ = files.try_send(c.clone()) } else { let _ = calls.try_send(c.clone()) }
     }

@@ -53,7 +53,11 @@ pub struct Reader {
     priv drawn: bool = false
     priv cell_wide: u64 = 0
     priv cell_high: u64 = 0
-    /// Rows of long items in sight, so they are not laid out again for every frame.
+    /// Texts of steps that are loaded again. See spare.blood.
+    pub filling: Option<Filling> = .None
+    /// When some of them did not come.
+    pub fill_failed: u64 = 0
+    /// Rows of the items in sight, so they are not laid out again for every frame.
     pub kept: Vec<Kept> = []
 }
 
@@ -117,8 +121,13 @@ pub fn Reader.measure(mut r: Reader, look: Look, width: u64, page: u64) {
         let from = r.story.changed
         r.kept.retain({ k => k.at < from })
         let counting = Look { counting: true, ..look.clone() }
-        for i in r.story.changed..n {
-            let h = lines_of(r.story.items[i], "", counting, width).len().to_i64()
+        // An answer that grows is laid out with its colours at once, for it is drawn next.
+        let grows = follow && from + 2 >= n
+        for i in from..n {
+            let whole = grows && r.story.items[i].is_kept()
+            let lines = lines_of(r.story.items[i], "", if whole { look } else { counting }, width)
+            let h = lines.len().to_i64()
+            if whole && lines.len() <= AROUND { r.kept.push(Kept { at: i, from: 0, lines }) }
             let _ = if i < r.heights.len() { r.heights.set_height(i, h) } else { r.heights.push(h) }
         }
     }

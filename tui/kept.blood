@@ -1,9 +1,8 @@
-/// Rows of long items that are laid out once and kept while they are in sight. A frame may take a few milliseconds, and laying out an
-/// answer of a megabyte takes a hundred. Only what `Story.touch` was told about is laid out again.
+/// Rows of items that are laid out once and kept while they are in sight. A text that comes in draws many pictures a second in which the other
+/// items stay as they are, and laying out an answer of a megabyte takes a hundred milliseconds. Only what `Story.touch` was told about is laid
+/// out again.
 namespace vitals.tui
 
-/// Letters of an item that is laid out quickly enough for every frame.
-const QUICK: u64 = 8_000
 /// Rows that are kept above and below the screen. So scrolling lays out again only now and then, and a giant answer takes little memory.
 const AROUND: u64 = 1_000
 
@@ -11,7 +10,7 @@ const AROUND: u64 = 1_000
 pub struct Kept { at: u64, from: u64, lines: Vec<Line> }
 
 /// A pulse shows the clock, and a message of another agent the name of that agent, so both are drawn anew each time.
-priv fn Item.is_kept(i: Item) -> bool { !(i.kind is .Pulse) && !(i.kind is .Asked | .Wrote && !(i.why is "" | "you")) && i.text.len() + i.diff.len() + i.output.len() + i.input.len() > QUICK }
+fn Item.is_kept(i: Item) -> bool { !(i.kind is .Pulse) && !(i.kind is .Asked | .Wrote && !(i.why is "" | "you")) }
 
 /// Which of `kept` has the rows of item `i` from `from` to before `to`, if one has them all.
 fn Reader.kept_for(r: Reader, i: u64, from: u64, to: u64) -> Option<u64> { r.kept.find_index({ k => k.at == i && k.from <= from && k.from + k.lines.len() >= to }) }
@@ -21,7 +20,8 @@ fn Reader.keep_rows(mut r: Reader, look: Look) {
     let range = r.heights.visible_range(r.page, 0)
     if !r.kept.is_empty() { r.kept.retain({ k => k.at >= range.first && k.at < range.end }) }
     for i in range.first..range.end {
-        if i >= r.story.items.len() || !r.story.items[i].is_kept() { continue }
+        // Steps that are folded away have no row, and there may be a thousand of them in one place.
+        if i >= r.story.items.len() || r.heights.height(i) == 0 || !r.story.items[i].is_kept() { continue }
         let top = r.heights.top(i)
         let from = std.num.max<i64>(range.offset_y - top, 0).to_u64()
         let to = std.num.clamp<i64>(range.offset_y + r.page - top, 0, r.heights.height(i)).to_u64()

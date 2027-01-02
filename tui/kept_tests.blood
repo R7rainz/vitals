@@ -68,7 +68,7 @@ test "a long step that never got a result does not say that it still runs" {
     app.look.work_open = true
     app.reader.story = Story.new("a", 0)
     assert app.reader.story.fill([ev(1, "user", "Go"), call_of(2, "Bash", "", "{\"command\":\"echo ${std.text.repeat("a", 9000)}\"}")])
-    assert is_right(mut app, 90, 30) && app.reader.kept.len() == 1
+    assert is_right(mut app, 90, 30) && app.reader.kept.len() == 2
     let _ = app.reader.story.take(ev(3, "stopped", "Stopped"))
     assert is_right(mut app, 90, 30)
 }
@@ -120,4 +120,53 @@ test "side by side every column keeps the rows of its own width" {
         assert is_right(mut app, width, 24)
     }
     assert app.columns.any({ c => !c.kept.is_empty() })
+}
+
+/// Bytes that one picture of `app` takes from the heap, when everything is laid out already.
+priv fn heap_of_picture(mut app: App, width: u64) -> u64 {
+    let t = tui.TestApp.new<Msg>(width.to_u16(), 24)
+    let before: u64 = 0
+    for _ in 0..3 {
+        before = std.perf.heap_bytes()
+        app.fit(width, 24, 10_000)
+        t.draw { mut v => app.draw(mut v) }
+    }
+    std.perf.heap_bytes() - before
+}
+
+test "no picture copies a chat, alone, side by side or with its helpers" {
+    // An `if` that hands out a place copies all of it, and nothing on the screen tells.
+    let long = std.text.repeat("A line of output.\n", 200_000)
+    for case in 0u64..3 {
+        let app = if case == 1 { side_by_side(120) } else { ready(120) }
+        if case == 2 {
+            app.agents[app.find("a") ?? 9] = vitals.core.Agent { parent: "c", created: 9_000, ..some_agent("a", "working") }
+            app.go("c")
+            app.start_reading()
+        } else if case == 0 { app.go("c") }
+        app.fit(120, 24, 10_000)
+        for c in app.calls.clone() {
+            let id = if c is .Load { id, .. } { id.clone() } else { continue }
+            let events: Vec<vitals.core.Event> = [ev(1, "user", "Go"), call_of(2, "Bash", "", "{\"command\":\"make\"}"), vitals.core.Event { detail: long.clone(), ..result_of(3, "Bash", true) }, ev(4, "say", "Done")]
+            for e in mut events { e.agent = id.clone() }
+            let _ = app.on_msg(.Answer { call: c.clone(), text: std.json.encode(events) })
+        }
+        assert app.is_split() == (case == 1) && app.has_team() == (case == 2)
+        let bytes = heap_of_picture(mut app, 120)
+        if bytes > 500_000 { dbg("case $case: $bytes") }
+        assert bytes < 500_000
+    }
+}
+
+test "no rows are kept for steps that are folded away, however many a turn has" {
+    let app = ready(90)
+    app.go("a")
+    app.start_reading()
+    let events: Vec<vitals.core.Event> = [ev(1, "user", "Go")]
+    for n in 0u64..300 {
+        events.push(call_of(2 * n + 2, "Bash", "c$n", "{\"command\":\"make $n\"}"))
+        events.push(vitals.core.Event { call: "c$n", ..result_of(2 * n + 3, "Bash", true) })
+    }
+    has_said(mut app, events)
+    assert is_right(mut app, 90, 24) && app.reader.story.items.len() > 300 && app.reader.kept.len() == 1
 }

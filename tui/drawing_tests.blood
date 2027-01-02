@@ -1,0 +1,45 @@
+namespace vitals.tui
+
+priv fn record(of: vitals.core.Agent) -> Msg { frame("agent", std.json.encode(of)) }
+
+test "news of a chat that nobody sees is kept and draws nothing, until something about it shows" {
+    let app = ready(90)
+    app.go("c")
+    app.start_reading()
+    assert app.shows_chat() && !app.shows_list() && app.watches("c") && !app.watches("a")
+    let a = some_agent("a", "working")
+    for next in [
+        vitals.core.Agent { last_seq: 1, heard: 5, updated: 5, steps: 1, tokens_in: 9, cost_micros: 9, ..a.clone() }
+        vitals.core.Agent { last_seq: 2, doing: "Runs the tests", phase: "runs", phase_of: "make test", phase_from: 7, beats: "x0", tasks: 3, tasks_done: 1, ..a.clone() }
+    ] {
+        assert app.on_msg(record(next)) is .None && app.agents[app.find("a") ?? 9] == next
+    }
+    assert app.on_msg(frame("event", vitals.core.Event { agent: "a", ..vitals.core.Event.phase("thinks") }.to_line())) is .None
+    assert app.agents[app.find("a") ?? 9].phase == "thinks"
+    // Its state is in the top row, its name where it asks, and a helper belongs to the chat that is open.
+    for next in [vitals.core.Agent { last_seq: 3, state: "needs_you", ..a.clone() }, vitals.core.Agent { last_seq: 4, name: "Page", ..a.clone() }, vitals.core.Agent { last_seq: 5, parent: "c", ..a.clone() }] { assert app.on_msg(record(next)) is .Redraw }
+    assert app.watches("a") && app.on_msg(record(vitals.core.Agent { last_seq: 6, parent: "c", doing: "Reads", ..a.clone() })) is .Redraw
+    // So does a new question after an old one, and what the person said yes to for good.
+    for next in [vitals.core.Agent { last_seq: 5, parent: "c", question: 8, asks_step: true, ..a.clone() }, vitals.core.Agent { last_seq: 5, parent: "c", given: [vitals.core.Given { kind: "command", what: "make" }], ..a.clone() }] { assert app.needs_picture(a, next) }
+    // Only a count: the next picture has it, and that is never more than a second away.
+    assert app.on_msg(record(vitals.core.Agent { last_seq: 7, parent: "c", doing: "Reads", tokens_in: 70, ..a.clone() })) is .None
+}
+
+test "in a list each step of every agent shows at once" {
+    let app = ready(120)
+    app.go("c")
+    for open in [true, false] {
+        app.list_open = open
+        app.start_reading()
+        let next = vitals.core.Agent { last_seq: if open { 1 } else { 2 }, doing: if open { "Reads" } else { "Writes" }, ..some_agent("a", "working") }
+        assert app.shows_list() == open && app.on_msg(record(next)) is .Redraw == open
+    }
+}
+
+test "agents that lead each other, as a broken record may say, end no search" {
+    let app = ready(90)
+    app.go("c")
+    app.start_reading()
+    for (id, parent) in [("a", "b"), ("b", "a")] { app.agents[app.find(id) ?? 9].parent = parent.clone() }
+    assert !app.watches("a") && !app.watches("nobody")
+}

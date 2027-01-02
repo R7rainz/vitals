@@ -1,0 +1,170 @@
+namespace vitals.tui
+
+/// Agent `a` at work on a screen of `width` by 30, 5 seconds into thinking.
+priv fn thinking(width: u64) -> App {
+    let app = App { pane: .Story, look: Look { live: ui.tokens.PackedColor.hex(0x0000FF) } }
+    app.fit(width, 30, 9_000)
+    let _ = app.on_msg(online([vitals.core.Agent { phase: "thinks", phase_from: 4_100, heard: 9_000, updated: 9_000, ..some_agent("a", "working") }, some_agent("b", "idle")]))
+    app.go("a")
+    app.start_reading()
+    has_said(mut app, [vitals.core.Event { seq: 1, agent: "a", kind: "user", text: "Fix the price" }])
+    app.fit(width, 30, 9_110)
+    app
+}
+
+/// The rows of a whole picture now, as single cells.
+priv fn grid_of(mut a: App) -> Vec<Vec<str>> {
+    let text = picture_at(mut a, a.width.to_u16(), 30)
+    a.note_heart()
+    a.drawn_at = a.now
+    [[std.text.from_scalar(c) for c in row.chars()] for row in text.split("\n")]
+}
+
+priv fn picture_at(mut a: App, width: u16, height: u16) -> str {
+    let t = tui.TestApp.new<Msg>(width, height)
+    t.draw { mut v => a.draw(mut v) }
+    t.text()
+}
+
+/// What a terminal that shows `rows` shows after `codes`: a place, colours and cells.
+priv fn shown_after(codes: str, rows: Vec<Vec<str>>) -> Vec<Vec<str>> {
+    let out = rows.clone()
+    let (row, col): (u64, u64) = (0, 0)
+    for part in codes.split("\u{1b}") {
+        if part.is_empty() || part is "7" | "8" { continue }
+        let end = part.find("H") ?? part.find("m") ?? 0
+        if part[end..].starts_with("H") {
+            let at = part[1..end].clone().split(";")
+            row = (at[0].parse_u64() ?? 0) - 1
+            col = (at[1].parse_u64() ?? 0) - 1
+        }
+        for c in part[end + 1..].chars() {
+            while out[row].len() <= col { out[row].push(" ") }
+            out[row][col] = std.text.from_scalar(c)
+            col += 1
+        }
+    }
+    out
+}
+
+priv fn same_screen(x: Vec<Vec<str>>, y: Vec<Vec<str>>) -> bool {
+    for i in 0..x.len() { if std.text.join(x[i], "").trim_end() != std.text.join(y[i], "").trim_end() { return false } }
+    x.len() == y.len()
+}
+
+test "between two pictures the heart moves on alone, and the screen is the one a whole picture would show" {
+    for (width, case) in [(80u64, 0u64), (120, 0), (50, 0), (80, 1), (80, 2), (80, 3)] {
+        let app = thinking(width)
+        if case == 1 { app.look.paints = true }
+        if case == 2 {
+            app.write()
+            app.put_in_box("two lines\nof a message")
+            app.fit(width, 30, 9_110)
+        }
+        if case == 3 {
+            // Long enough to scroll, with its end in sight.
+            live_say(mut app, std.text.repeat("one more line\n\n", 40))
+            app.fit(width, 30, 9_110)
+        }
+        let screen = grid_of(mut app)
+        let first = screen.clone()
+        let moves: u64 = 0
+        for _ in 0..9 {
+            app.now += app.frame_ms()
+            app.beat = 0
+            // The first dot can come right after the picture, which then holds for a moment.
+            app.drawn_at = 0
+            assert app.on_msg(.Beat) is .None && app.beat > 0 && app.codes.contains("48;2;") == (case == 1)
+            screen = shown_after(app.codes, screen)
+            let whole = picture_at(mut app, width.to_u16(), 30)
+            assert same_screen(screen, [[std.text.from_scalar(c) for c in row.chars()] for row in whole.split("\n")])
+            if !same_screen(screen, first) { moves += 1 }
+        }
+        assert moves > 6
+        // A picture in which it beats no more finds its cells as the last picture left them.
+        app.settings.motion = false
+        assert same_screen(shown_after(app.put_back(), screen), first)
+    }
+}
+
+priv fn live_say(mut a: App, text: str) { let _ = a.on_msg(frame("event", vitals.core.Event { seq: a.reader.story.last, agent: "a", kind: "delta", ts: 9_000, text: text.clone() }.to_line())) }
+
+test "the seconds beside the heart, a phase that changes and another place on the screen need a picture" {
+    let app = thinking(80)
+    let _ = grid_of(mut app)
+    // 4.1 s is when it began to think, so the next second comes at 9.1, 10.1 and so on.
+    app.now = 10_090
+    assert app.on_msg(.Beat) is .None
+    app.now = 10_170
+    assert app.on_msg(.Beat) is .Redraw && app.put_back().is_empty()
+    for change in 0u64..4 {
+        let app = thinking(80)
+        let _ = grid_of(mut app)
+        match change {
+            0 => app.agents[app.find("a") ?? 9].phase = "asks"
+            1 => app.agents[app.find("a") ?? 9].phase = "quiet"
+            2 => live_say(mut app, "It is right now")
+            _ => app.look.plain = true
+        }
+        app.fit(80, 30, 9_110 + 200)
+        assert app.on_msg(.Beat) is .Redraw
+    }
+}
+
+test "under a window, beside a list and for a helper the heart beats with whole pictures" {
+    for case in 0u64..8 {
+        let app = thinking(120)
+        match case {
+            0 => app.list_open = true
+            1 => app.menu = true
+            2 => {
+                app.write()
+                app.put_in_box("/")
+            }
+            3 => app.confirm = .Some(.Stop { id: "a" })
+            4 => app.agents[app.find("b") ?? 9] = vitals.core.Agent { parent: "a", created: 9_000, phase: "runs", heard: 9_000, updated: 9_000, ..some_agent("b", "working") }
+            5 => app.card = .Some(1)
+            6 => app.look.plain = true
+            _ => {
+                app.pane = .List
+                app.overview = true
+            }
+        }
+        app.fit(120, 30, 9_110)
+        let _ = grid_of(mut app)
+        assert app.heart is .None
+        app.now += app.frame_ms() + 72
+        assert app.on_msg(.Beat) is .Redraw && app.codes.is_empty()
+    }
+}
+
+test "a window that is too small has no heart" {
+    for (width, height) in [(38u64, 30u64), (100, 9)] {
+        let app = thinking(100)
+        let _ = grid_of(mut app)
+        app.fit(width, height, 9_110)
+        app.note_heart()
+        app.now += app.frame_ms() + 72
+        app.drawn_at = 0
+        assert app.heart is .None && !app.is_moving()
+        let _ = app.on_msg(.Beat)
+        assert app.codes.is_empty()
+    }
+}
+
+test "a heart that stood elsewhere is put back where it was" {
+    let app = thinking(120)
+    let first = grid_of(mut app)
+    let screen = first.clone()
+    for _ in 0..4 {
+        app.now += app.frame_ms()
+        app.beat = 0
+        app.drawn_at = 0
+        let _ = app.on_msg(.Beat)
+        screen = shown_after(app.codes, screen)
+    }
+    assert !same_screen(screen, first)
+    app.list_open = true
+    app.fit(120, 30, app.now)
+    assert same_screen(shown_after(app.put_back(), screen), first)
+}

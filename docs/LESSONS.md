@@ -36,6 +36,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   columns took 14 seconds a key, and a line of 1 MB more than 20. Do such work once before the loop, or go on from where the last
   search ended, and test with a text a thousand times longer than usual.
 
+- **`let s = if here { a.columns[0].story } else { a.reader.story }` copies the whole chat.** `let s = a.reader.story` only looks at it, but an `if` or a `match`
+  that hands out a place makes an owner. One such line ran three times for every picture and was a third of what a window with a long chat spent. Write
+  `let s: view T = ...`, or call a small `fn` in each branch.
+
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,
@@ -314,3 +318,6 @@ start one.
 - **A rule about folders with a dot was dropped because the tests refused it, and that was a hole.** The tests stood in such a folder themselves: `TempDir` names
   its folders `.vitals…`, and `TMPDIR` can lie below one as well. Where a dot counts, a test makes its project in `/tmp` under a plain name. When a safety rule
   and a test disagree, look at where the test stands before the rule goes.
+- **Old output never came back, and the window said that Vitals is not running.** It had asked for 2,000 events at once, and our own client gives up an answer
+  after 8 to 10 MB, with the same error as when nobody listens. What can be long is asked for in parts, half as much after each failure, and one piece that
+  never comes is passed over. Test it with a stand-in that drops every answer above a size.
