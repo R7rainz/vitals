@@ -172,15 +172,15 @@ struct NewLine { line: str }
 @derive(std.Json)
 struct TypedCode { code: str }
 
-/// Follows the live stream and connects again whenever it ends. Returns when the app closes.
-pub fn listen(at: vitals.tools.Caller, me: str, move news: std.sync.Sink<Signal>)
+/// Follows the live stream and connects again whenever it ends. Returns when the app closes. `open` are the chats in this window now.
+pub fn listen(at: vitals.tools.Caller, me: str, open: std.sync.Mutex<Vec<str>>, move news: std.sync.Sink<Signal>)
     needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.tasks.Tasks }
 {
     defer std.sync.Sink.release(move news)
     let tries: u64 = 0
     while !std.tasks.scope_cancelled() {
         tries += 1
-        let foreign = try { follow(at, me, news)?; tries = 0; false } catch {
+        let foreign = try { follow(at, me, open, news)?; tries = 0; false } catch {
             vitals.tools.DaemonError { status, .. } => status > 0
             _ => false
         }
@@ -190,7 +190,7 @@ pub fn listen(at: vitals.tools.Caller, me: str, move news: std.sync.Sink<Signal>
 }
 
 /// One connection, until it breaks.
-priv fn follow(at: vitals.tools.Caller, me: str, news: std.sync.Sink<Signal>)
+priv fn follow(at: vitals.tools.Caller, me: str, open: std.sync.Mutex<Vec<str>>, news: std.sync.Sink<Signal>)
     needs { http.Client, std.sys.Random, http.HostLookup, http.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs }
     fails { http.ClientError, http.InvalidHeader, std.sys.IoError, std.Malformed, vitals.tools.DaemonError }
 {
@@ -206,12 +206,19 @@ priv fn follow(at: vitals.tools.Caller, me: str, news: std.sync.Sink<Signal>)
         match try stream.next_sse(mut parser) {
             // Vitals could not keep up and dropped something for a window. What is there now has it all.
             .Ok(.Some(e)) if e.event == "again" => { if news.send(Signal.Again { state: vitals.tools.get(at, "/api/state")? }) is .Err(_) { return } }
-            .Ok(.Some(e)) => { if news.send(Signal.Frame { name: e.event.clone(), data: e.data.clone() }) is .Err(_) { return } }
+            // Everything that every agent says passes here. What nobody reads may not even wake the window.
+            .Ok(.Some(e)) => {
+                if e.event == "event" && !open.with({ ids => concerns(e.data, ids) }) { continue }
+                if news.send(Signal.Frame { name: e.event.clone(), data: e.data.clone() }) is .Err(_) { return }
+            }
             .Ok(.None) => return
             .Err(e) => { if !is_quiet(e) { return } }
         }
     }
 }
+
+/// Whether an event is of a chat in `open`, or says what an agent is at, which the lists show.
+fn concerns(event: str, open: Vec<str>) -> bool { event.contains("\"phase\"") || open.any({ id => event.contains("\"$id\"") }) }
 
 /// Nothing happened for a while. The connection is still good.
 priv fn is_quiet(e: http.ClientError) -> bool { e is .Request { kind: .Timeout { phase: .Idle }, .. } }

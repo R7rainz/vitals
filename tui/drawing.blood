@@ -1,0 +1,33 @@
+/// Which news of an agent needs a new picture at once. The rest shows with the next one, which is never more than a second away
+/// (`TICK_MS`): all windows hear of every step of every agent, and most of it changes nothing that the person can see. Changes nothing itself.
+namespace vitals.tui
+
+/// Whether the record `new` says more than `was` to somebody who looks at this window now. Counts, prices and the time of the last word never
+/// need a picture of their own, and what it does only where this window shows it. Everything else does, also what is added to the record later.
+fn App.needs_picture(a: App, was: vitals.core.Agent, new: vitals.core.Agent) -> bool {
+    let same = vitals.core.Agent {
+        last_seq: new.last_seq, updated: new.updated, heard: new.heard, steps: new.steps, failed_steps: new.failed_steps, worked_ms: new.worked_ms
+        tokens_in: new.tokens_in, tokens_out: new.tokens_out, tokens_cached: new.tokens_cached, cost_micros: new.cost_micros, size: new.size, window: new.window
+        ..was.clone()
+    }
+    if !a.watches(new.id) {
+        same = vitals.core.Agent {
+            doing: new.doing.clone(), phase: new.phase.clone(), phase_from: new.phase_from, phase_of: new.phase_of.clone(), turn_mode: new.turn_mode.clone()
+            beats: new.beats.clone(), beat_from: new.beat_from, tasks_done: new.tasks_done, tasks: new.tasks
+            ..same
+        }
+    }
+    same != new
+}
+
+/// Whether this window shows what agent `id` is at: as its chat, as a helper under one, or because there is more on the screen than chats.
+fn App.watches(a: App, id: str) -> bool {
+    if !(a.shows_chat() || a.is_split()) || a.shows_list() || a.picker is .Some(_) || a.menu || a.form is .Some(_) || a.box.input.text().starts_with("/") { return true }
+    let at = id.clone()
+    // Helpers can have helpers, but a record that comes wrong may say that two lead each other.
+    for _ in 0..a.agents.len() {
+        if a.column_of(at) is .Some(_) { return true }
+        at = a.agents[a.find(at) ?? return false].parent.clone()
+    }
+    false
+}

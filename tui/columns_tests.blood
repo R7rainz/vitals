@@ -127,6 +127,12 @@ test "Ctrl with H, J, K and L goes to the list, the box and the chat, and typing
     }
 }
 
+test "only events of chats that are open wake the window, and what every agent is at" {
+    let app = side_by_side(120)
+    assert app.open_chats() == ["a", "b"] && App {}.open_chats().is_empty()
+    for (event, comes) in [(said_by("b", 2, "Live"), true), (said_by("c", 2, "Nobody looks at \"a\" here"), false), (vitals.core.Event { agent: "c", ..vitals.core.Event.phase("thinks") }.to_line(), true)] { assert concerns(event, app.open_chats()) == comes }
+}
+
 test "chats side by side have a line between them, which takes nothing from them or from what the mouse copies" {
     for (width, list) in [(120u64, false), (160, false), (160, true), (200, false), (200, true)] {
         let app = side_by_side(width)

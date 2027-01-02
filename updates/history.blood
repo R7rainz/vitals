@@ -33,6 +33,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 ### Changed
 
 - In a Git project answers begin sooner and use less of your computer, most of all in large projects and when a message changes no files.
+- Open windows need much less of the processor: while an agent works, while another chat works, and when a chat is long. A window that stays open for days also takes less memory. What old, folded steps printed is read from the disk again when you open or search them, which can take a moment in a long chat.
 - The whole path of the folder and its Git branch stand with the name of the chat now, and are no longer cut in the last row. When the agent works somewhere else, you see that place: `works in ~/shop-login   branch fix/login   worktree`. The lists of agents say it too.
 - More of the window is for the chat. The margins are half as wide, and up to 8 blank rows around the title, the message box and the last row are gone.
 - Each of your limits has a small bar beside its number, such as `week  ▄▄▖▁▁ 52%`.
