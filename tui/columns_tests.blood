@@ -126,3 +126,27 @@ test "Ctrl with H, J, K and L goes to the list, the box and the chat, and typing
         assert app.box.input.text() == "half a tho\n"
     }
 }
+
+test "chats side by side have a line between them, which takes nothing from them or from what the mouse copies" {
+    for (width, list) in [(120u64, false), (160, false), (160, true), (200, false), (200, true)] {
+        let app = side_by_side(width)
+        app.list_open = list
+        app.fit(width, 40, 10_000)
+        answer_loads(mut app)
+        let rows = picture_of(mut app, width.to_u16(), 40).lines()
+        let each = app.column_width(0)
+        assert app.is_split() && app.has_lines() && (app.body_left() > 0) == list
+        for i in 1..app.columns.len() {
+            let at = app.body_left() + i * (each + BETWEEN) - BETWEEN
+            for row in rows[app.body_top()..app.body_top() + app.body_rows()] { assert row[byte_at(row, at)..].starts_with(" │") }
+        }
+        let said = "Hello from ${app.id_in(1)}"
+        let y = rows.find_index({ r => r.contains(said) }) ?? { assert false; return }
+        let x = rows[y][0..rows[y].find(said) ?? 0].str_width()
+        for to in [x + said.len() - 1, width - 1] { assert dragged(mut app, (x.to_u32(), y.to_u32()), (to.to_u32(), y.to_u32())) == said }
+        assert app.focus == 1
+        // A low window has no lines, and its chats are as wide.
+        app.fit(width, 23, 10_000)
+        assert !app.has_lines() && app.column_width(0) == each
+    }
+}

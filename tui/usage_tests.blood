@@ -88,3 +88,21 @@ test "each day has a column of tokens and one of money, side by side where there
     old.spend.days.clear()
     assert !std.text.join(plain_lines(usage_lines(old, 0, 90)), "\n").contains("PER DAY")
 }
+
+test "in a narrow window names that begin alike stand above their numbers, and nothing of either is cut" {
+    let page = numbers()
+    let one = page.spend.accounts[0].clone()
+    page.spend.models = [vitals.insight.Part { id: "claude-opus-5-6", ..one.clone() }, vitals.insight.Part { id: "claude-opus-5-5", ..one.clone() }]
+    page.spend.chats = [vitals.insight.Part { name: "Repair the login of the web shop, and of the app", ..one.clone() }, vitals.insight.Part { name: "Repair the login of the web shop, and of the page", ..one }]
+    page.machine = .Some(vitals.daemon.Machine { at: 1, cpu: .Some(0.3), memory: .Some(0.6) })
+    let app = App { here: "/p", link: .Online, writing: true, pane: .Story, fresh: true, numbers: .Some(page.clone()), page: .Some(0), sheet: .Usage }
+    let rows = [l.trim_end().clone() for l in picture_of(mut app, 40, 60).split("\n")]
+    let at = rows.find_index({ l => l == "   claude-opus-5-6" }) ?? 0
+    assert rows[at + 1] == "          38.6k  ~$$4.20   38.6k  ~$$2.10" && rows[at + 2] == "   claude-opus-5-5"
+    let at = rows.find_index({ l => l == "   Repair the login of the web shop," }) ?? 0
+    assert rows[at + 1] == "     and of the app" && rows[at + 4] == "     and of the page"
+    assert rows.contains("   main   38.6k  ~$$4.20   38.6k  ~$$2.10")
+    assert rows.any({ l => l.starts_with("   processor") && l.ends_with("  30%") }) && rows.any({ l => l.starts_with("   memory") && l.ends_with("  60%") })
+    // A wide one is as it was: one row for each.
+    assert plain_lines(usage_lines(page, 0, 90)).filter({ l => l.starts_with("  Repair the login of the") }).len() == 2
+}

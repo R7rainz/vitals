@@ -145,6 +145,27 @@ test "a report whose turn was stopped before it began comes later, also when a p
     }
 }
 
+test "a report that a message of the person overtook is not lost when that turn takes it out of the line" {
+    // It was on record, but not yet in the line, when the message began.
+    let before: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }, past("session", ""), past("say", "Good")]
+    let own: Vec<vitals.core.Event> = [past("session", ""), past("say", "Read"), past("done", "Finished")]
+    let cases: Vec<(Vec<vitals.core.Event>, bool)> = [
+        ([ended("")], true), ([ended(CUT_OFF)], true), ([past("need", "Which milk?"), past("done", "")], true), ([past("done", "Finished"), ended("")], true),
+        // After these its own turn comes.
+        ([past("done", "Finished")], false), ([past("error", "Failed")], false), ([ended(vitals.core.NEXT)], false),
+    ]
+    for (end, lost) in cases {
+        let events = before.clone()
+        events.append_cloned(end)
+        if !lost { events.append_cloned(own) }
+        events.push(past("user", "Next"))
+        assert with_unread("Next", events).contains("From helpers, not from the person:\nDone") == lost
+        events.append_cloned(own)
+        events.push(past("user", "And then"))
+        assert with_unread("And then", events) == "And then"
+    }
+}
+
 test "a report that came along with the person's message after a stop starts no turn of its own" {
     let report = waits("Done", "helpers")
     let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }

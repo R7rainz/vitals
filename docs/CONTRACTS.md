@@ -558,7 +558,9 @@ Each piece of work that a helper finished for its lead is reported once (`Hub.co
   the turn belongs to the lead (`asked_by`), and what the helper says after that event (`Agent.joined`) is reported.
 - A lead that the person stopped is not woken. It hears what it missed once its next turn has begun: in a turn of its own after that one, or along with
   that prompt when the report reached it just as it was stopped. An undo and `/compact` are no turn, and bring nothing.
-- When the turn that brings results is stopped or fails before its engine began, they come with the next prompt.
+- When the turn that brings results is stopped or fails before its engine began, they come with the next prompt. So do those that a message of the
+  person overtook, when its turn is stopped.
+- `Agent.reported` is saved once the report is on record for the lead (`Hub.told`). After a kill in between it hears of the same work with its next turn.
 - A lead that stops a helper at work is not told that it stopped. What the helper had finished before is reported all the same.
 - The report also names a helper whose result is there and waits for the others of its turn.
 

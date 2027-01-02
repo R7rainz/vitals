@@ -46,9 +46,11 @@ pub fn start_agent(wish: NewAgent) -> vitals.core.Agent
     let mode = mode_for(wish)?
     let ask = with_kind(NewAgent { model: own_model, effort: own_effort, ..wish.clone() })?
     let .Some(dir) = real_folder(ask.dir) else { fail No { status: 422, message: "This folder does not exist: ${ask.dir}" } }
-    let id = vitals.core.random_hex(6) ?? fail No { status: 500, message: "No random id could be made" }
+    let id = vitals.core.new_agent_id() ?? fail No { status: 500, message: "No random id could be made" }
+    // A line break would part what its lead is told of it.
+    let name = std.text.join(std.text.split_whitespace(ask.name), " ")
     let agent = vitals.core.Agent {
-        id: "a$id", name: if ask.name.is_empty() { "Agent" } else { ask.name.clone() },
+        id, name: if name.is_empty() { "Agent" } else { name },
         dir, parent: ask.parent.clone(), model: ask.model.clone(), effort: ask.effort.clone(), mode, own_copy: ask.own_copy,
         kind: ask.kind.clone(), created: vitals.core.now_ms(),
     }
