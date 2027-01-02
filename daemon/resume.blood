@@ -387,6 +387,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 let said = vitals.core.told(e.text, e.detail)
                 for i in 0..m.left.len() { if m.left[i].0 == said { let _ = try m.left.remove(i); break } }
                 m.due = if vitals.core.is_go_on(e) { [] } else { m.left.clone() }
+                // It comes from the line, so it begins now. A report before it has a turn of its own and is not told with this one.
+                if !e.call.is_empty() { m.behind.append_move(std.mem.take(mut m.given)) }
                 let own = (said.clone(), e.why.clone(), e.mode.clone())
                 if vitals.core.is_go_on(e) {
                     m.told = m.asked.filter { w => !m.left.contains(w) }
@@ -399,8 +401,6 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                     m.told.push(own)
                 }
                 room = false
-                // It comes from the line, so it begins now.
-                if !e.call.is_empty() { m.behind.append_move(std.mem.take(mut m.given)) }
                 // What is still in it belongs to a prompt just before this one, whose turn has not begun.
                 m.given.append_move(std.mem.take(mut m.left))
                 // The person may stop this turn before it begins, but not what the helpers did. That is reported only once.

@@ -166,6 +166,14 @@ test "a report that a message of the person overtook is not lost when that turn 
     }
 }
 
+test "a report that a message overtook comes once when that turn ends before its engine began" {
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT)] {
+        let events: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }, end.clone()]
+        events.append_cloned([past("session", ""), past("say", "Read"), past("done", "Finished"), past("user", "Next")])
+        assert !with_unread("Next", events).contains("Done")
+    }
+}
+
 test "a report that came along with the person's message after a stop starts no turn of its own" {
     let report = waits("Done", "helpers")
     let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
