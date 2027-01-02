@@ -282,6 +282,16 @@ fn App.follow(mut a: App, data: str) -> bool {
     let taken = a.reader.story.take(e)
     if taken is .Added && a.reader.is_heavy() { a.reader = Reader.open(e.agent, a.reader.story.last) }
     if taken is .Missing || !a.reader.story.loaded { a.load() }
+}
+
+/// The timeline in column `i`, to look at. An `if` at the place of the call would copy all of it.
+fn App.chat_in(a: App, i: u64) -> view Reader { if i == a.focus { a.reader } else { a.columns[i] } }
+
+/// The chats whose events this window needs, see `concerns`.
+fn App.open_chats(a: App) -> Vec<str> {
+    let out: Vec<str> = if a.reader.is_open() { [a.reader.story.id.clone()] } else { [] }
+    for r in a.columns { if r.is_open() { out.push(r.story.id.clone()) } }
+    out
     a.turn_to(back)
     taken is .Added
 }
