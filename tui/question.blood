@@ -2,9 +2,6 @@
 /// How it looks is in lines.blood, what keys answer it in chat.blood.
 namespace vitals.tui
 
-/// What the daemon takes for a yes, see `answered` in `daemon/consent.blood`.
-fn is_yes(text: str) -> bool { std.text.ascii_lower_str(text).trim() is "yes" | "yes." | "y" | "ok" }
-
 /// Which rows of an open question are on the screen, from the first to before the last, and since when.
 pub struct Sight { pub id: str = "", pub seq: u64 = 0, pub first: i64 = 0, pub last: i64 = 0, pub since: u64 = 0 }
 
@@ -53,7 +50,7 @@ pub fn Story.question(s: Story) -> Option<u64> {
 
 /// Notes a yes of the person in the open question. Only that one can still be answered.
 fn Story.hear(mut s: Story, text: str, from: str) {
-    if from is "" | "you" && is_yes(text) && s.question() is .Some(i) { s.items[i].why = "yes" }
+    if from is "" | "you" && vitals.daemon.is_yes(text) && s.question() is .Some(i) { s.items[i].why = "yes" }
 }
 
 /// A question that a yes acts on, once that is decided. It folds to one row. Others stay, because the answer says nothing without them.
@@ -61,7 +58,7 @@ fn Item.is_answered(i: Item) -> bool { i.kind is .Question && i.wants_yes && !(i
 
 /// That row: `You said yes: npm test`.
 fn Item.answer_row(i: Item) -> str {
-    let said = if i.why == "yes" { "You said yes" } else if i.why == ALL { "You said yes to all of this kind" } else if i.why == "no" { "You said no" } else { "You did not say yes" }
+    let said = if i.why == "yes" { "You said yes" } else if i.why == vitals.daemon.ALL { "You said yes to all of this kind" } else if i.why == "no" { "You said no" } else { "You did not say yes" }
     if !i.about.is_empty() { return "$said: ${i.about}" }
     // The first row asks and the next one says what. A plan is too long for that.
     let rows = [l.clone() for l in i.text.lines() if !l.trim().is_empty()]
