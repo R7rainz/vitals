@@ -65,8 +65,19 @@ def start_vitals(p):
 
 def start_jcode(p):
     os.mkdir(f"{p.dir}/r", 0o700)
+    # What an installation has. Without it jcode takes itself for a new version after a minute, and on a Mac the change to that could hang.
+    name = version(["jcode", "--version"]).split()[1].lstrip("v")
+    os.makedirs(f"{p.dir}/j/builds/versions/{name}")
+    shutil.copy2(shutil.which("jcode"), f"{p.dir}/j/builds/versions/{name}/jcode")
+    for which in ("current", "stable", "shared-server"):
+        os.mkdir(f"{p.dir}/j/builds/{which}")
+        os.symlink(f"{p.dir}/j/builds/versions/{name}/jcode", f"{p.dir}/j/builds/{which}/jcode")
+        with open(f"{p.dir}/j/builds/{which}-version", "w") as f:
+            f.write(name)
+    own = f"{p.dir}/j/builds/current/jcode"
+    version([own, "--version"])  # the first time a Mac looks a new file through, which nobody waits for with an installed one
     # A made-up key: it is never used, and without one jcode stays at its login page.
-    return ["jcode", "--no-update", "--socket", f"{p.dir}/r/s.sock"], {"JCODE_HOME": f"{p.dir}/j", "JCODE_RUNTIME_DIR": f"{p.dir}/r", "JCODE_NO_TELEMETRY": "1", "ANTHROPIC_API_KEY": "none"}
+    return [own, "--no-update", "--socket", f"{p.dir}/r/s.sock"], {"JCODE_HOME": f"{p.dir}/j", "JCODE_RUNTIME_DIR": f"{p.dir}/r", "JCODE_NO_TELEMETRY": "1", "ANTHROPIC_API_KEY": "none"}
 
 
 def start_claude(p):
