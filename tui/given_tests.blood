@@ -21,7 +21,9 @@ test "a step that went on by a yes for its kind says so, whichever news comes fi
 test "an answered question says that the yes was for all of its kind" {
     let s = Story.new("a1", 0)
     let _ = s.fill([ev(1, "user", "hi"), step(2, "tool", "c1"), asks_for(true), vitals.core.Event { call: "3", detail: "{}", ..ev(4, "answer", "all") }])
-    assert [i.answer_row() for i in s.items if i.kind is .Question][0].starts_with("You said yes to all of this kind: Run this command?")
+    let asked = [i.clone() for i in s.items if i.kind is .Question][0]
+    assert asked.answer_row().starts_with("You said yes to all of this kind: Run this command?")
+    assert asked.state is .Ok && !text_of(lines_of(asked, "", Look {}, 80)).contains("Nothing was changed")
 }
 
 priv fn ours(seq: u64) -> vitals.core.Event { vitals.core.Event { call: "c$seq", tool: "mcp__vitals__use_tool", detail: "{}", ..ev(seq, "tool", "") } }
