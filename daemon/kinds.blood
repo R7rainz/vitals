@@ -1,0 +1,193 @@
+/// A yes of the person for every step of a kind, in one chat in `ask`: which kinds there are, what each covers, and when it ends. The person
+/// takes the kind from the question of a step, and the daemon alone decides what falls under it. Whatever is not certain is asked again.
+/// It counts only while the agent does what the person asked for, see `works_for_person`.
+namespace vitals.daemon
+
+/// The kind that `step` belongs to, as it is now. `.None` when each such step needs its own yes. `user` is the person's own folder, `lists` the
+/// file with their MCP servers.
+fn kind_of(step: NextStep, dir: str, user: str, lists: str) -> Option<vitals.core.Given> needs { vitals.core.Hub, std.sys.Fs } {
+    let v = std.json.Value.parse(step.input) ?? return .None
+    let home = vitals.core.Hub.home()
+    match std.text.ascii_lower_str(step.tool) {
+        // The very same command in the same folder, and nothing beside it that changes how it runs.
+        "bash" | "run_command" => {
+            let command = vitals.engines.text_at(v, "command")
+            if command.trim().is_empty() || is_on(v, "run_in_background") || is_on(v, "dangerouslyDisableSandbox") { return .None }
+            if has_others(v, ["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]) { return .None }
+            .Some(vitals.core.Given { kind: "command", what: command, seal: std.sys.Fs.resolve(dir) ?? return .None })
+        }
+        "edit" | "edit_file" | "write" | "write_file" => {
+            let root = std.sys.Fs.resolve(dir) ?? return .None
+            if has_others(v, ["file_path", "old_string", "new_string", "replace_all", "content", "description"]) || !is_own_file(vitals.engines.text_at(v, "file_path"), dir, root, std.sys.Fs.resolve(user) ?? user) { return .None }
+            .Some(vitals.core.Given { kind: "files", what: root, seal: if vitals.core.trust_of(home, dir).on { "trusted" } else { "" } })
+        }
+        "use_tool" | "read_with_tool" => {
+            let (name, tool) = (vitals.engines.text_at(v, "server"), vitals.engines.text_at(v, "tool"))
+            let server = vitals.servers.usable(vitals.servers.servers_in(home, lists, dir)).find({ s => s.name == name }) ?? return .None
+            let known = (vitals.servers.known(home, server.id) ?? return .None).tools.find({ t => t.name == tool }) ?? return .None
+            if has_others(v, ["server", "tool", "input"]) { return .None }
+            // Without its form nobody would notice that it takes something else now.
+            if known.form.is_empty() { return .None }
+            let key = (std.sys.Fs.read_text("$home/key") ?? "").trim().clone()
+            .Some(vitals.core.Given { kind: "tool", what: "$tool of $name", seal: vitals.core.server_seal(key, "tool ${server.id} $tool ${known.reads} ${known.form} ${known.about}") })
+        }
+        _ => .None
+    }
+}
+
+/// Whether the step was given more than `known`. That may change what it does.
+priv fn has_others(v: std.json.Value, known: Vec<str>) -> bool {
+    let .Object { keys, .. } = v else { return true }
+    for i in 0..keys.len() { if !known.contains(keys[i]) { return true } }
+    false
+}
+
+/// Whether `file` really lies in the project `root`, with all links followed. A name that begins with a dot never counts: such files make
+/// programs run by themselves, hold secrets, or decide what an agent may do, and no list of them stays complete.
+priv fn is_own_file(file: str, dir: str, root: str, user: str) -> bool needs { vitals.core.Hub, std.sys.Fs } {
+    // Claude Code takes `~` for the person's own folder and drops blanks around a path. Some disks leave out letters that nobody sees.
+    if vitals.core.in_sight(file) != file || file.starts_with("~") || file != file.trim() { return false }
+    // There lie the settings of their whole computer, and the records of Vitals. Its folder can be a link into a project.
+    let store = std.sys.Fs.resolve(vitals.core.Hub.home()) ?? return false
+    for own in [user.clone(), store.clone()] { if holds(root, own) { return false } }
+    if is_hidden_place(root, store, user) { return false }
+    let (at, rest) = (plain_path(file, dir), "")
+    // Up to what is there already. What comes below that is new, so there is no link in it.
+    loop {
+        match try std.sys.Fs.lstat(at) {
+            .Ok(_) => break
+            .Err(e) => if !(e.kind is .NotFound) { return false }
+        }
+        let up = std.path.parent(at) ?? return false
+        rest = "/${std.path.relative(up, at)}$rest"
+        at = up
+    }
+    let there = std.sys.Fs.resolve(at) ?? return false
+    // A file with a second name can be anywhere else too.
+    let info = std.sys.Fs.lstat(there) ?? return false
+    if info.kind is .File && info.nlink != 1 { return false }
+    let real = "$there$rest"
+    if real == root || !std.path.is_under_in(.Posix, real, root) { return false }
+    // By the name it was given too: that one can be a link to another.
+    for path in [plain_path(file, dir), real.clone()] { if INSTRUCTIONS.any({ n => std.text.eq_fold(n, std.path.file_name(path) ?? "") }) { return false } }
+    !std.path.relative(root, real).split("/").any({ part => part.starts_with(".") })
+}
+
+/// Later agents take these for instructions, in any folder and also in `auto`. In any case of letters, because many disks take them for the same.
+const INSTRUCTIONS: Vec<str> = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]
+
+/// Whether the project `root` itself stands where files do what those with a dot do, such as `.ssh` or `.config/fish`. `store` is the folder of Vitals:
+/// of it only our own copies of projects count as a place to work in.
+priv fn is_hidden_place(root: str, store: str, user: str) -> bool needs { std.sys.Fs } {
+    // A Mac starts programs from there by itself, and an account can have its Claude Code folder under any name.
+    let closed: Vec<str> = ["$user/Library", "$user/.claude"]
+    for a in vitals.accounts.load(store) ?? return true { if !a.config_dir.is_empty() { closed.push(a.config_dir.clone()) } }
+    for path in closed {
+        // Linux has no such folder, and one that is not there holds nothing. `resolve` and `holds` would not say so.
+        if !(std.sys.Fs.exists(path) ?? true) { continue }
+        let own = std.sys.Fs.resolve(path) ?? return true
+        if holds(root, own) || holds(own, root) { return true }
+    }
+    for own in linked_settings(user) ?? return true {
+        // The folder of Vitals has its own rule below.
+        if own != store && (holds(root, own) || (std.sys.Fs.exists(own) ?? true) && holds(own, root)) { return true }
+    }
+    let way = if holds(store, root) { (std.text.strip_prefix(std.path.relative(store, root), "worktrees/") ?? return true).clone() } else { root.clone() }
+    way.split("/").any({ part => part.starts_with(".") })
+}
+
+/// Where the links among the person's settings lead: those in their own folder that begin with a dot, and those right in `.config`. People keep
+/// such files in a project, and there no dot tells them. shortcut: deeper links are not looked for, add their folder when people have them there.
+priv fn linked_settings(user: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for (dir, all) in [(user.clone(), false), ("$user/.config", true)] {
+        if !std.sys.Fs.exists(dir)? { continue }
+        for entry in std.sys.Fs.list(dir)? {
+            let link = "$dir/${entry.name}"
+            // What is gone by now, or leads back to itself, sets nothing. A place where nothing is yet counts: whoever makes the file sets it.
+            if (all || entry.name.starts_with(".")) && (std.sys.Fs.lstat(link) ?? continue).kind is .Symlink { found.push(std.sys.Fs.resolve(link) ?? continue) }
+        }
+    }
+    found
+}
+
+/// Whether `own` is the folder `root` or lies in it. Asked of the disk and not of the names: a Mac takes `/users/me` for `/Users/me`.
+priv fn holds(root: str, own: str) -> bool needs { std.sys.Fs } {
+    let id = (std.sys.Fs.lstat(root) ?? return true).file_id()
+    let at = own.clone()
+    loop {
+        if (try std.sys.Fs.lstat(at)) is .Ok(s) && s.file_id() == id { return true }
+        let up = std.path.parent(at) ?? return false
+        if up == at { return false }
+        at = up
+    }
+}
+
+/// What the question says about the kind of its step.
+fn kind_words(kind: vitals.core.Given) -> str {
+    let lets = match kind.kind {
+        "command" => "run this very command again without a question"
+        "files" => "change every file of this project without a question"
+        _ => "use this tool of this server again without a question, whatever it gives it"
+    }
+    "Answer all to let it $lets. That holds in this chat until you take it back with /yes, change the mode or close the chat."
+}
+
+/// What a yes to a step of `kind` lets happen together with what `chat` may do already. Empty for nothing. Whoever can change files decides what
+/// a command does that reads them, and a command can do anything. `check` is the one that proves the work there, empty for none.
+fn warning(kind: str, chat: vitals.core.Agent, check: str) -> str {
+    let (files, command, tool) = (given_of(chat, "files"), given_of(chat, "command"), given_of(chat, "tool"))
+    let (already, does) = if kind == "command" {
+        if files is .Some(_) { ("you already let it change files without a question.", "can change what this command does") }
+        else if tool is .Some(t) { ("you already let it use the tool ${vitals.core.command_in_sight(t.what)} without a question, which may write files.", "might change what this command does") }
+        else { return "" }
+    } else {
+        let runs = if command is .Some(c) { "you already let it run ${vitals.core.command_in_sight(c.what)} without a question." }
+            else if !check.is_empty() { "the check of this project, ${vitals.core.command_in_sight(check)}, runs without a question." }
+            else if chat.behind > 0 { "${vitals.core.command_in_sight(chat.behind_what)} already runs in the background." }
+            else { return "" }
+        if kind == "files" { (runs, "can change what that command does") } else { ("$runs This tool may write files.", "might change what that command does") }
+    }
+    "Careful: $already With both, it $does, and so run anything on your computer without asking you."
+}
+
+priv fn given_of(chat: vitals.core.Agent, kind: str) -> Option<vitals.core.Given> { chat.given.find({ g => g.kind == kind }) }
+
+/// Lets the step go when the person said yes to its kind. `false` when they have to be asked.
+fn goes_by_yes(chat: vitals.core.Agent, step: NextStep, kind: vitals.core.Given) -> bool needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let given = chat.given.find({ g => g.kind == kind.kind && g.what == kind.what }) ?? return false
+    if given.seal != kind.seal {
+        end_yes(chat.id, given, match kind.kind { "command" => "this chat works in another folder now", "files" => "this project is not trusted as it was", _ => "the tool is described in another way now" })?
+        return false
+    }
+    // It may have been taken back in this moment, or the agent has read what somebody else wrote. The record decides.
+    (try must_save(vitals.core.Event { kind: "by_yes", agent: chat.id.clone(), text: "Goes on without a question, by your yes", call: step.call.clone(), tool: step.tool.clone(), detail: "${given.number}" })) is .Ok(_)
+}
+
+fn end_yes(id: str, given: vitals.core.Given, why: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    must_save(vitals.core.Event { kind: "yes_ends", agent: id.clone(), call: "${given.number}", text: "${yes_text(given)} ended, because $why. You are asked again" })?
+}
+
+/// `Your yes to every "npm test"`
+fn yes_text(g: vitals.core.Given) -> str {
+    match g.kind {
+        "command" => "Your yes to every \"${vitals.core.on_one_line(g.what)}\""
+        "files" => "Your yes to changes of files"
+        _ => "Your yes to the tool ${vitals.core.on_one_line(g.what)}"
+    }
+}
+
+/// The person takes back number `number`, or all of them with 0.
+fn take_yes_back(chat: vitals.core.Agent, number: u64) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+    let text = if number == 0 { "You took back every yes that held for more than one step. You are asked again" } else if chat.given.find({ g => g.number == number }) is .Some(g) { "${yes_text(g)} is taken back. You are asked again" } else { fail No { status: 404, message: "There is no such yes any more" } }
+    if chat.given.is_empty() { fail No { status: 404, message: "There is no yes that holds for more than one step" } }
+    must_save(vitals.core.Event { kind: "yes_ends", agent: chat.id.clone(), why: "you", call: if number == 0 { "" } else { "$number" }, text })?
+}
+
+/// The project of `dir` is not trusted any more.
+fn end_yes_to_files(dir: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    let (_, project) = vitals.core.project_at(dir)
+    for a in vitals.core.Hub.all() {
+        for g in a.given { if g.kind == "files" && vitals.core.project_at(a.dir).1 == project { end_yes(a.id, g, "this project is not trusted") ?? () } }
+    }
+}

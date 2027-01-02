@@ -273,6 +273,9 @@ test "a message read in the middle makes the turn no longer the person's alone, 
     assert a.word_at == 4
     a.apply(Event { kind: "user", why: "you", ts: 21 })
     assert a.word_at == 21
+    // Or it was there before the turn began.
+    a.apply(Event { kind: "mixed" })
+    assert a.mixed && a.unattended == 0
 }
 
 test "one that has answered stays in reach while a command of it still runs, and is not at work" {
@@ -341,4 +344,47 @@ test "what the person put off is sent, changed or taken back once, and says noth
     assert a.later_seq == 3
     a.apply(Event { call: "3", ..at(6000, 6, "later", "") })
     assert a.later.is_empty() && a.later_seq == 0 && !a.takes(sends) && a.is_finished()
+}
+
+priv fn yes_to(number: u64, what: str) -> Event {
+    Event { call: "$number", why: "you", detail: std.json.encode(Given { number, kind: "command", what: what.clone() }), ..at(1000, number + 1, "answer", "all") }
+}
+
+priv fn asks(number: u64) -> Event { Event { why: STEP, ..at(1000, number, "need", "Run this?") } }
+
+/// A chat in `ask` at work for the person, who said yes for good to two commands. Goes on with `then`.
+priv fn with_yes(then: Vec<Event>) -> Agent {
+    let a = Agent { id: "a", name: "A", dir: "/", mode: ASK }
+    a.apply(Event { why: "you", ..at(1000, 1, "user", "hi") })
+    for (number, what) in [(4u64, "make"), (6, "ls")] {
+        a.apply(asks(number))
+        a.apply(yes_to(number, what))
+    }
+    for e in then { a.apply(e) }
+    a
+}
+
+test "a yes for a kind counts only in work that the person asked for, and only until they take it back" {
+    let goes = Event { detail: "4", ..at(1000, 9, "by_yes", "") }
+    let back = Event { call: "4", ..at(1000, 9, "yes_ends", "") }
+    let next = Event { why: "you", ..at(1000, 8, "user", "go on") }
+    assert [g.what.clone() for g in with_yes([]).given] == ["make", "ls"] && with_yes([]).takes(goes) && with_yes([]).takes(back)
+    // It outlives the turn and an answer to something else, and the last yes to the same command is the one that counts.
+    assert with_yes([at(1000, 7, "done", ""), next.clone()]).takes(goes) && !with_yes([at(1000, 7, "done", "")]).takes(goes)
+    assert [g.number for g in with_yes([asks(8), yes_to(8, "make")]).given] == [6, 8]
+    // Not for what another agent wrote in the middle, for a helper, or for a turn that nobody asked for.
+    let read = Event { kind: "read", why: "a2" }
+    assert !with_yes([read.clone()]).takes(goes) && with_yes([read, at(1000, 7, "done", ""), next.clone()]).takes(goes)
+    for why in ["a2", "automation:x", ""] { assert !with_yes([at(1000, 7, "done", ""), Event { why: why.clone(), ..next.clone() }]).takes(goes) }
+    // Nor for one in a chat of another mode, which may ask all the same because of who wrote to it.
+    assert ![Agent { mode: AUTO, ..with_yes([]) }, Agent { mode: PLAN, ..with_yes([]) }].any({ a => a.works_for_person() || a.takes(goes) })
+    // One goes, or all of them. Another mode, closing the chat and bringing it back end them too, a new name does not.
+    let gone = with_yes([back.clone()])
+    assert [g.number for g in gone.given] == [6] && !gone.takes(goes) && !gone.takes(back)
+    assert with_yes([Event { call: "", ..back.clone() }]).given.is_empty() && with_yes([Event { why: "you", ..at(1000, 8, "closed", "") }]).given.is_empty() && with_yes([at(1000, 8, "opened", "")]).given.is_empty()
+    for (mode, left) in [(ASK.clone(), 2u64), (AUTO.clone(), 0), (PLAN.clone(), 0)] {
+        assert with_yes([Event { detail: std.json.encode(Setup { name: "B", model: "", effort: "", mode: mode.clone() }), ..at(1000, 8, "setup", "") }]).given.len() == left
+    }
+    // A no gives nothing, whatever comes with it.
+    assert with_yes([asks(8), Event { ok: false, ..yes_to(8, "rm x") }, asks(9), Event { detail: "", ..yes_to(9, "rm y") }]).given.len() == 2
 }

@@ -315,3 +315,6 @@ start one.
   wrote in a real run, also those that seem to say nothing.
 - **A message went out before the limit was over, once on GitHub, and the program was right.** The test wrote `health.json` in two steps, Vitals looked between
   them, and an empty file says that nobody has a limit. What a test writes for a running Vitals goes into a file beside it and is renamed, as Vitals does it.
+- **A rule about folders with a dot was dropped because the tests refused it, and that was a hole.** The tests stood in such a folder themselves: `TempDir` names
+  its folders `.vitals…`, and `TMPDIR` can lie below one as well. Where a dot counts, a test makes its project in `/tmp` under a plain name. When a safety rule
+  and a test disagree, look at where the test stands before the rule goes.

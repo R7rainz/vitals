@@ -23,8 +23,11 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `session` | the engine's conversation id. Empty `detail` means start a new conversation next time | `detail`, `account` |
 | `message` | someone wrote to an agent that cannot read it yet | `text` begins with `Will read this after the current turn: ` or, while it asks the person something, `Will read this after your answer: `. `why` and `detail` as for `user` |
 | `read` | its agent read such a message in the middle of the turn, so no `user` follows for it. From the runner only `call` counts | `text`, `why`, `detail` and `mode` as in the `message`, but without its first words. From the runner: `call` = the number of the note, and `ok` = false when it was wanted at once and the engine cannot do that |
+| `mixed` | the turn of the person that begins is also told what other agents wrote before it, or goes on with work that they had a say in | `text` |
 | `need` | a question for the person. Its `seq` is the number of the question | `text`. `why` = `accounts` when only a working account settles it, `plan` when it is a plan to carry out, `step` when the turn that runs waits for it before its next step. `detail`: what a yes would do, for Vitals itself |
-| `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote |
+| `answer` | the person answered a question with `why` = `step`. The turn goes on, so this is no `user` | `call` = the number of the question, `ok` = whether it was a yes, `text` = what they wrote. `detail` = the `Given` when it was a yes to every step of that kind |
+| `by_yes` | a step went on without a question, because of such a yes | `call` = the id of the step, empty when its tool does not know it, `tool`, `detail` = the number of the yes |
+| `yes_ends` | such a yes holds no longer | `call` = its number, empty for all of them, `why` = `you` when the person took it back, `text` |
 | `note` | something the person should know. Changes nothing, but for the two of `/compact`: `why` = `will_shorten` and `shortened` | `text` |
 | `setup` | the person changed its name, model, effort or mode, or the mode of its lead. Counts from the next turn on | `text` = what changed, `why` = `you`, empty when it came from its lead, `detail` = `{"name","model","effort","mode"}` as they are now. Without `mode` it is `auto` |
 | `waits` | a helper starts only when others have finished | `text` = `Waits for Plan and Tests`, `detail` = its task, `call` = their ids with spaces between, `mode` = the one of the turn that asked for it. A `user` event follows when it starts |
@@ -269,6 +272,13 @@ no reader of the history takes it for a message, and no message is passed to it.
   `Agent.takes` decides. No answer, an error or a stop counts as a no.
 - **A yes is for what the question shows, and for nothing else.** `step_question` in `daemon/step.blood` names all that a step does, and every field of
   its input that it does not know. Each command starts in the project, because the question cannot know where an earlier `cd` went.
+- **A yes for a kind (`all`) is decided in the daemon alone.** `kind_of` in `daemon/kinds.blood` says which kind a step has, and whatever it is not sure
+  of has none and is asked about. The question keeps the kind in its `detail`, and the answer takes it from there, never from the request. The kinds: the
+  same text of a command, a change of a file whose real path is in the project without a part that begins with a dot, one tool of one server.
+  Files have no kind when the project itself stands below such a folder (only `<home>/worktrees` is free), in `~/Library`, or in the Claude Code folder of an account,
+  nor when a link leads into it from a name with a dot in the person's own folder or from right inside `~/.config` (looked up anew for each step), nor does anything called `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`. `warning` says what an earlier yes lets happen together with this one.
+  `Agent.given` has those that hold, `Agent.works_for_person` says when they count. A change of mode, closing the chat and deleting it empty it. `Given.seal` is what
+  else has to be the same: the folder of a command, trust in the project, and the form and words of the server's tool.
 - What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache. One change
   of mode still costs that cache: into or out of `ask` in a trusted project, because the notes then come from the other side.
 
@@ -737,8 +747,9 @@ Calls with a foreign `Host` or `Origin` are refused. Errors are `{"error":"plain
 | `DELETE /api/agents/{id}/run` | | Agent. Ends all of them in this chat |
 | `POST /api/agents/{id}/need` | `{text}` | Agent. The agent asks the person a question |
 | `POST /api/agents/{id}/plan` | `{text}`, the plan | Agent. It asks whether to carry the plan out. A yes puts it into `auto` and is its next prompt |
-| `POST /api/agents/{id}/step` | `{tool,input}`, `input` as JSON text | 202 with `{question}`. The turn that runs asks before this step. 409 while another step waits: try again. 403 when no step can be asked about now |
+| `POST /api/agents/{id}/step` | `{tool,input,call?}`, `input` as JSON text | 202 with `{question,yes}`. The turn that runs asks before this step. `yes` when it needs no question, because the person said yes to its kind. 409 while another step waits: try again. 403 when no step can be asked about now |
 | `GET /api/agents/{id}/step?question=N` | | `{waits,yes,said}`. `waits` until the person has answered. A question that ended with its turn is a no |
+| `DELETE /api/agents/{id}/yes/{number}` | | Agent. Takes back the yes for a kind with that number, 0 for all. 404 when there is none |
 | `POST /api/agents/{id}/stop` | `?by=ID` when its lead asks, who is then not woken to hear of it. `?only=turn` is Ctrl+C in its chat: when a message of the person waits for it, the agent reads that at once and goes on. Until 3 seconds after that another one does nothing, and neither does one within 1.5 seconds after a message that waited was read | Agent. Its helpers stop too, and its reminders are gone. With `?only=turn`: `{note, spares}`, `note` is what to tell the person when it was not the usual stop |
 | `POST /api/agents/{id}/undo` | `{seq, sure}`, the `seq` of a `changed` event | Agent. 428 when the change may hold the person's own edits or another agent's work: show the text, ask, and send `sure: true`. Ends in `done`, or in `error`. Refuses, with nothing touched, when one of those files changed again since. A `note` names the folder in `<home>/undone` with every file it removed or changed, kept for 30 days. 409 while anyone works in that folder |
 | `POST /api/agents/{id}/compact` | `{wish?}`, what the person wants of the summary | Agent. While it works this waits for the end of the turn, and a `note` says so. 409 with a sentence when there is nothing to shorten or something comes first: a question, a command in the background, work that was cut off. Ends in `done` with `why` = `shortened`, or in `error` or `stopped`, and then the agent has the whole conversation as before |

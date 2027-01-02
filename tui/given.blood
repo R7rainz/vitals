@@ -1,0 +1,57 @@
+/// A yes for every step of a kind: whether the open question offers one, `/yes`, which lists those that hold in this chat and takes them back,
+/// and what a step says that went on by one. What falls under a kind is decided in daemon/kinds.blood.
+namespace vitals.tui
+
+/// At the end of a step that needed no question.
+const BY_YES: str = "by your yes"
+
+priv fn App.given_here(a: App) -> Vec<vitals.core.Given> { if a.find(a.cursor) is .Some(i) { a.agents[i].given.clone() } else { [] } }
+
+/// Whether the open question before a step also takes a yes for its kind.
+fn App.offers_all(a: App) -> bool { a.asks_yes() && a.reader.story.question() is .Some(i) && a.reader.story.items[i].offers_all }
+
+/// Whether `text` is the yes that the open question waits for, or one for its kind.
+fn App.answers_yes(a: App, text: str) -> bool { a.asks_yes() && (vitals.daemon.is_yes(text) || vitals.daemon.is_yes_to_all(text) && a.offers_all()) }
+
+/// How many hold, for the row under the box. Nothing when each step is asked about.
+fn App.given_tag(a: App) -> str {
+    let n = a.given_here().len()
+    if n == 0 { "" } else { "yes to ${plural(n, "kind")}   " }
+}
+
+fn App.offer_given(a: App, line: str, typed: str) -> Vec<Offer> {
+    let same = Run.Write { text: line.clone() }
+    let all = a.given_here()
+    if all.is_empty() { return [Offer { group: "Your yes", text: "none", about: "every step is asked about. Answer all to a question to change that", run: same, fill: line.clone() }] }
+    let rows: Vec<Offer> = [Offer { group: "Your yes, only in this chat", text: given_name(g), about: "${given_about(g)}.  Enter takes it back", run: .EndYes { number: g.number }, fill: line.clone() } for g in all]
+    if rows.len() > 1 { rows.push(Offer { group: "Your yes, only in this chat", text: "all of them", about: "Enter takes them back", run: .EndYes { number: 0 }, fill: line.clone() }) }
+    ranked(rows, typed, 0)
+}
+
+priv fn given_name(g: vitals.core.Given) -> str { if g.kind == "files" { "changes of files" } else { bare(vitals.core.on_one_line(g.what)) } }
+
+priv fn given_about(g: vitals.core.Given) -> str {
+    match g.kind { "command" => "this very command", "files" => "in ${clean(g.what, false)}", _ => "a tool of an MCP server" }
+}
+
+/// Notes that a step went on by such a yes. The news of it can come before the step itself. Our own tools do not learn the id of their step from
+/// Claude Code. It runs them one after the other, so then it is the oldest one with that tool that still runs.
+fn Story.goes_by_yes(mut s: Story, e: vitals.core.Event) {
+    for i in s.first_waiting()..s.items.len() {
+        let x = s.items[i]
+        if !(x.kind is .Step) || x.by_yes || !(if e.call.is_empty() { x.state is .Running && x.tool.ends_with(e.tool) } else { x.call == e.call }) { continue }
+        s.items[i].by_yes = true
+        return s.touch(i)
+    }
+    s.by_yes.push(if e.call.is_empty() { e.tool.clone() } else { e.call.clone() })
+}
+
+/// Whether the new step already did.
+fn Story.went_by_yes(mut s: Story, e: vitals.core.Event) -> bool {
+    let i = s.by_yes.find_index({ c => c == e.call || e.tool.ends_with("__$c") }) ?? return false
+    let _ = try s.by_yes.remove(i)
+    true
+}
+
+/// Whether the question of the step in `detail` offers a yes for its kind.
+fn offers_kind(detail: str) -> bool { (std.json.Value.parse(detail) ?? return false).get_view("all") is .Some(.Object { .. }) }

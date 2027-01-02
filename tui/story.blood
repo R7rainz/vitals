@@ -42,6 +42,10 @@ pub struct Item {
     pub open: bool = false
     /// A yes does it at once. What it does stands in the question. In a step: it waits for that yes.
     pub wants_yes: bool = false
+    /// The question also takes a yes for all steps of its kind.
+    pub offers_all: bool = false
+    /// The step needed no question, because of such a yes.
+    pub by_yes: bool = false
     /// A list of changed files that can be taken back.
     pub can_undo: bool = false
     /// What it was given and printed is only on disk for now. See spare.blood.
@@ -105,6 +109,8 @@ pub struct Story {
     pulse: Option<u64> = .None
     looked: Vec<str> = []
     edited: Vec<str> = []
+    /// Calls that went on by a yes for their kind, before their step came.
+    by_yes: Vec<str> = []
     /// When the last event came.
     heard: u64 = 0
     asked: u64 = 0
@@ -164,6 +170,7 @@ priv fn Story.tell(mut s: Story, e: vitals.core.Event) {
         "think" => s.add_thought(e)
         "result" => s.end_step(e)
         "ran" => s.show_own(e)
+        "by_yes" => s.goes_by_yes(e)
         "usage" => s.tokens = std.u64.saturating_add(s.tokens, std.u64.saturating_add(e.tokens_in, e.tokens_out))
         _ => s.add_block(e)
     }
@@ -190,7 +197,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         return
     }
     if e.kind == "answer" {
-        if s.question() is .Some(i) { s.items[i].why = if e.ok { "yes" } else { "no" } }
+        if s.question() is .Some(i) { s.items[i].why = if !e.ok { "no" } else if e.detail.is_empty() { "yes" } else { vitals.daemon.ALL } }
         s.row_down()
         s.end_question()
         s.answer_step(e.ok)
@@ -249,7 +256,10 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         s.rest(0)
         s.asked = e.ts
         s.tokens = 0
-        if kind is .Asked { s.end_question() } else { s.spoke = false }
+        if kind is .Asked {
+            s.end_question()
+            s.by_yes = []
+        } else { s.spoke = false }
     }
     // It waits for the person now. Another step sets the clock going again.
     if kind is .Question && s.pulse is .Some(p) {
@@ -283,7 +293,7 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
     }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
     // How long a turn without any work took is only of use to who points at its time.
-    let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
+    let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, offers_all: acts && e.why == vitals.core.STEP && offers_kind(e.detail), count: if e.kind == "changed" { s.counts_of(output) } else { "" } })
     if e.kind is "user" | "woke" { s.start_pulse(e.seq, e.ts) }
 }
 
@@ -314,7 +324,7 @@ priv fn Story.add_step(mut s: Story, e: vitals.core.Event) {
     let on = if !w.on.is_empty() || !e.detail.is_empty() { w.on } else { clean(e.text, false).replace("Reading ", "") }
     let step = Item {
         kind: .Step, seq: e.seq, ts: e.ts, text: on.clone(), name: w.name.clone(), about: w.about.clone(), call: e.call.clone(), tool: e.tool.clone(), diff: w.diff.clone(), count: w.count.clone()
-        input: if w.diff.is_empty() { clean(e.detail, true) } else { "" }, quiet: bare == "ask_person", file: if reads { on.clone() } else { "" }
+        input: if w.diff.is_empty() { clean(e.detail, true) } else { "" }, quiet: bare == "ask_person", by_yes: s.went_by_yes(e), file: if reads { on.clone() } else { "" }
     }
     let quiet = step.quiet
     if !quiet { s.count(e, w.name, on) }

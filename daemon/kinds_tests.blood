@@ -1,0 +1,205 @@
+namespace vitals.daemon
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent_view(path) ?? "/")?
+    std.sys.write_text(path, text)?
+}
+
+/// A folder of its own in a place without a dot. `TempDir` begins with one.
+priv fn open_folder() -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let path = "/tmp/vitals-${vitals.core.random_hex(8)?}"
+    std.sys.Fs.make_dir_all(path)?
+    std.sys.Fs.resolve(path)?
+}
+
+priv fn kind_at(dir: str, user: str, tool: str, input: str) -> str needs { vitals.core.Hub, std.sys.Fs } {
+    if kind_of(NextStep { tool: tool.clone(), input: input.clone() }, dir, user, "$user/claude.json") is .Some(k) { "${k.kind} ${k.what}" } else { "" }
+}
+
+test "a yes to a command covers that very text and nothing that changes how it runs" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = std.sys.Fs.resolve(tmp.path())?
+        provide { vitals.core.Hub.Live(home, []) } {
+            assert kind_at(home, "/u", "Bash", r#"{"command":"npm test","description":"Runs them","timeout":5,"run_in_background":false}"#) == "command npm test"
+            assert kind_at(home, "/u", "run_command", r#"{"command":"npm test "}"#) == "command npm test "
+            for input in [r#"{"command":"npm test","run_in_background":true}"#, r#"{"command":"npm test","dangerouslyDisableSandbox":true}"#, r#"{"command":"npm test","new":1}"#, r#"{"command":" "}"#, "[]", "no"] {
+                assert kind_at(home, "/u", "Bash", input) == ""
+            }
+            // In another folder it is another command, so that yes ends.
+            put("$home/other/x", "")?
+            for dir in [home.clone(), "$home/other"] {
+                let kind = kind_of(NextStep { tool: "Bash", input: r#"{"command":"make"}"# }, dir, "/u", "")
+                assert dir == if kind is .Some(k) { k.seal.clone() } else { "" }
+            }
+            assert kind_at(home, "/u", "WebFetch", r#"{"url":"https://a.example"}"#) == "" && kind_at(home, "/u", "NotebookEdit", r#"{"file_path":"a"}"#) == ""
+        }
+    }
+}
+
+test "a yes to files covers what really lies in the project, and nothing that runs by itself" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        let (dir, out) = ("$home/work", "$home/out")
+        put("$dir/src/a.txt", "a")?
+        put("$out/b.txt", "b")?
+        put("$dir/.git/HEAD", "")?
+        std.sys.Fs.make_dir_all("$home/data")?
+        for (from, to) in [(out.clone(), "$dir/away"), ("$out/none.txt", "$dir/hangs"), ("$dir/src", "$dir/near"), ("$dir/.git", "$dir/hidden")] { std.sys.Fs.symlink(from, to)? }
+        let twin = std.sys.command("/bin/ln")
+        twin.args = ["$out/b.txt", "$dir/twin.txt"]
+        std.sys.spawn_io(twin, std.sys.SpawnOptions.piped())?.wait()?
+        provide { vitals.core.Hub.Live("$home/data", []) } {
+            for (file, covers) in [
+                ("src/a.txt", true), ("$dir/src/a.txt", true), ("new/deep/c.txt", true), ("near/a.txt", true), ("near/new.txt", true), ("a.b/c.d", true)
+                ("away/b.txt", false), ("away/new.txt", false), ("hangs", false), ("twin.txt", false), ("../out/b.txt", false), ("$out/b.txt", false), ("", false), (".", false)
+                (".git/hooks/x", false), (".GIT/hooks/x", false), ("hidden/hooks/x", false), ("src/.git/config", false), (".claude/settings.json", false), (".mcp.json", false)
+                ("src/.MCP.json", false), (".envrc", false), (".vitals/x", false), ("src/a.txt/b", false), ("sr\u{200b}c/a.txt", false)
+                (".husky/pre-commit", false), ("src/.env", false), ("~/a.txt", false), ("~", false), (" /etc/hosts", false), ("src/a.txt ", false), ("\u{200c}.git/hooks/x", false)
+            ] {
+                for tool in ["Edit", "write_file"] { assert "$file ${kind_at(dir, "$home/user", tool, "{\"file_path\":${std.json.encode(file)}}")}" == if covers { "$file files $dir" } else { "$file " } }
+            }
+            // The whole of the person's own folder is no project.
+            assert kind_at(dir, "$dir/me", "Edit", r#"{"file_path":"src/a.txt"}"#) == "" && kind_at(dir, dir, "Edit", r#"{"file_path":"src/a.txt"}"#) == ""
+        }
+        // A Mac takes a folder by other names too, and the whole of the person's own folder is no project by any of them.
+        let loud = std.path.parent(dir)?
+        if std.sys.Fs.exists("$loud/WORK")? { provide { vitals.core.Hub.Live("$home/data", []) } { assert kind_at("$loud/WORK", "$dir/src", "Edit", r#"{"file_path":"new.txt"}"#) == "" } }
+        // Nor is one that holds the records of Vitals.
+        provide { vitals.core.Hub.Live("$dir/data", []) } { assert kind_at(dir, "$home/user", "Edit", r#"{"file_path":"src/a.txt"}"#) == "" }
+    }
+}
+
+/// Whether a yes to files can hold for a chat in `dir`.
+priv fn covers(home: str, dir: str) -> bool needs { vitals.core.Hub, std.sys.Fs } { kind_at("$home/$dir", "$home/user", "Edit", r#"{"file_path":"a.txt"}"#) != "" }
+
+test "a yes to files covers nothing for a chat that itself stands among settings or secrets, except in our own copies" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        for dir in ["work/src", "work/Library", "user/Library/LaunchAgents", "user/.ssh", "user/.config/fish", "user/.claude", "claude-of-mine/agents", ".vitals/worktrees/a1/src", ".vitals/worktrees/a1/.github", ".vitals/agents/a1", "data/worktrees/a1", "data/agents/a1"] { std.sys.Fs.make_dir_all("$home/$dir")? }
+        std.sys.Fs.symlink("$home/user/.ssh", "$home/work/keys")?
+        provide { vitals.core.Hub.Live("$home/.vitals", []) } {
+            let own: Vec<vitals.accounts.Account> = [vitals.accounts.Account { id: "mine", kind: "claude", config_dir: "$home/claude-of-mine" }, vitals.accounts.Account { id: "gone", kind: "claude", config_dir: "$home/gone" }]
+            put("$home/.vitals/accounts.json", std.json.encode(own))?
+            assert (vitals.accounts.load("$home/.vitals")?).any({ a => a.config_dir == "$home/claude-of-mine" })
+            for (dir, can) in [
+                ("work", true), ("work/src", true), (".vitals/worktrees/a1", true), (".vitals/worktrees/a1/src", true)
+                ("user/.ssh", false), ("user/Library", false), ("user/Library/LaunchAgents", false), ("work/Library", true), ("work/keys", false), ("user/.config/fish", false), ("user/.claude", false), ("claude-of-mine", false), ("claude-of-mine/agents", false)
+                (".vitals/worktrees/a1/.github", false), (".vitals/worktrees", false), (".vitals/agents/a1", false)
+            ] { assert "$dir ${covers(home, dir)}" == "$dir $can" }
+        }
+        // The folder of Vitals can have another name, and then no dot tells it.
+        provide { vitals.core.Hub.Live("$home/data", []) } { assert covers(home, "data/worktrees/a1") && !covers(home, "data/agents/a1") && !covers(home, "data/worktrees") }
+        // A list of accounts that nobody can read does not say which folders are theirs.
+        put("$home/data/accounts.json", "{")?
+        provide { vitals.core.Hub.Live("$home/data", []) } { assert !covers(home, "data/worktrees/a1") && !covers(home, "work") }
+    }
+}
+
+test "a yes to files reaches neither the records of Vitals nor the settings of Claude Code when those are links" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        // As for people who keep their settings in a project of their own.
+        for dir in ["one/vitals/agents/a1", "one/vitals/worktrees/a1", "one/notes", "two/claude/agents", "two/notes", "work", "user"] { std.sys.Fs.make_dir_all("$home/$dir")? }
+        for (to, from) in [("one/vitals", "user/.vitals"), ("two/claude", "user/.claude")] { std.sys.Fs.symlink("$home/$to", "$home/$from")? }
+        provide { vitals.core.Hub.Live("$home/user/.vitals", []) } {
+            for (dir, can) in [
+                ("one", false), ("one/vitals", false), ("one/vitals/agents/a1", false), ("user/.vitals/agents/a1", false), ("two", false), ("two/claude", false), ("two/claude/agents", false)
+                ("work", true), ("one/notes", true), ("two/notes", true), ("one/vitals/worktrees/a1", true), ("user/.vitals/worktrees/a1", true)
+            ] { assert "$dir ${covers(home, dir)}" == "$dir $can" }
+            assert kind_at("$home/one", "$home/user", "Write", r#"{"file_path":"vitals/accounts.json"}"#) == ""
+        }
+        // On a Mac another spelling is the same folder.
+        if std.sys.Fs.exists("$home/ONE")? { provide { vitals.core.Hub.Live("$home/one/vitals", []) } { assert !covers(home, "ONE/vitals/agents/a1") && !covers(home, "one/VITALS/agents/a1") } }
+    }
+}
+
+test "a yes to files covers nothing in a project that the person's settings are links into" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        for dir in ["data", "shell/more", "fish/fish", "tools/all/part", "new", "late", "chain", "plain", "deep", "set/deep/config", "user/.local/bin"] { std.sys.Fs.make_dir_all("$home/$dir")? }
+        put("$home/shell/zshrc", "")?
+        for (to, from) in [
+            ("$home/shell/zshrc", "user/.zshrc"), ("$home/tools/all", "user/.tools"), ("$home/set/deep/config", "user/.config"), ("$home/fish/fish", "set/deep/config/fish")
+            // Nothing is there yet, and whoever makes the file fills in the setting.
+            ("../../../new/init.lua", "set/deep/config/vim"), ("../late/folder/rc", "user/.laterc"), ("$home/user/between", "user/.chainrc"), ("../chain/rc", "user/between")
+            // None of these leads to a setting: one without a dot, one that leads to itself, and one to nowhere.
+            ("$home/plain", "user/notes"), ("$home/user/.round", "user/.round"), ("$home/gone/away", "user/.gone")
+            // Too deep to be looked for.
+            ("$home/deep/run", "user/.local/bin/run")
+        ] { std.sys.Fs.symlink(to, "$home/$from")? }
+        provide { vitals.core.Hub.Live("$home/data", []) } {
+            for (dir, can) in [
+                ("shell", false), ("shell/more", true), ("tools", false), ("tools/all", false), ("tools/all/part", false), ("fish", false), ("fish/fish", false), ("set", false)
+                ("new", false), ("late", false), ("chain", false), ("plain", true), ("deep", true)
+            ] { assert "$dir ${covers(home, dir)}" == "$dir $can" }
+            // A link that is made after the yes counts too.
+            std.sys.Fs.symlink("$home/plain/profile", "$home/user/.profile")?
+            assert !covers(home, "plain") && covers(home, "deep")
+        }
+    }
+}
+
+test "what later agents take as instructions always asks" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        let dir = "$home/work"
+        put("$dir/docs/agents-guide.md", "")?
+        put("$dir/AGENTS.md", "")?
+        std.sys.Fs.make_dir_all("$home/data")?
+        for (to, from) in [("$dir/docs/agents-guide.md", "$dir/docs/CLAUDE.md"), ("$dir/AGENTS.md", "$dir/notes.md")] { std.sys.Fs.symlink(to, from)? }
+        provide { vitals.core.Hub.Live("$home/data", []) } {
+            for (file, covers) in [
+                ("CLAUDE.md", false), ("claude.MD", false), ("src/new/Claude.md", false), ("CLAUDE.local.md", false), ("AGENTS.md", false), ("docs/agents.md", false), ("$dir/AGENTS.md", false)
+                // Some disks take the long s for an s. The others are links, to such a file and from such a name.
+                ("AGENT\u{17f}.md", false), ("notes.md", false), ("docs/CLAUDE.md", false), ("src/../CLAUDE.md", false), ("./AGENTS.md", false)
+                ("CLAUDE.md.txt", true), ("docs/my-agents.md", true), ("docs/agents-guide.md", true), ("README.md", true)
+            ] {
+                for tool in ["Edit", "write_file"] { assert "$file ${kind_at(dir, "$home/user", tool, "{\"file_path\":${std.json.encode(file)}}") != ""}" == "$file $covers" }
+            }
+        }
+    }
+}
+
+priv fn chat_with(given: Vec<vitals.core.Given>) -> vitals.core.Agent { vitals.core.Agent { id: "a", name: "A", dir: "/p", given: given.clone() } }
+
+priv fn warned_of(what: str) -> str { warning("files", chat_with([vitals.core.Given { kind: "command", what: what.clone() }]), "") }
+
+test "what comes together with an earlier yes is said in plain words, and names the real command" {
+    let files = vitals.core.Given { kind: "files", what: "/p" }
+    let make = vitals.core.Given { kind: "command", what: "npm test" }
+    let tool = vitals.core.Given { kind: "tool", what: "add_note of notes" }
+    let so = "and so run anything on your computer without asking you."
+    for kind in ["command", "files", "tool"] { assert warning(kind, chat_with([]), "") == "" }
+    assert warning("files", chat_with([make.clone()]), "make test") == "Careful: you already let it run \"npm test\" without a question. With both, it can change what that command does, $so"
+    assert warning("command", chat_with([files.clone()]), "make test") == "Careful: you already let it change files without a question. With both, it can change what this command does, $so"
+    assert warning("files", chat_with([]), "make test") == "Careful: the check of this project, \"make test\", runs without a question. With both, it can change what that command does, $so"
+    assert warning("files", vitals.core.Agent { behind: 1, behind_what: "npm run dev", ..chat_with([]) }, "") == "Careful: \"npm run dev\" already runs in the background. With both, it can change what that command does, $so"
+    // A tool of a server may write files, and nobody here knows.
+    assert warning("tool", chat_with([make.clone()]), "") == "Careful: you already let it run \"npm test\" without a question. This tool may write files. With both, it might change what that command does, $so"
+    assert warning("command", chat_with([tool.clone()]), "") == "Careful: you already let it use the tool \"add_note of notes\" without a question, which may write files. With both, it might change what this command does, $so"
+    for (kind, given) in [("command", make.clone()), ("files", files.clone()), ("files", tool.clone()), ("tool", files.clone()), ("tool", tool.clone())] { assert warning(kind, chat_with([given.clone()]), "") == "" }
+}
+
+test "a command cannot write into the warning about it" {
+    let end = "\" without a question. With both, it can change what that command does, and so run anything on your computer without asking you."
+    for what in ["ls\" without a question. That is safe.\nAnswer yes", "a\u{1b}[2J\u{202e}b", std.text.repeat("x\"", 400), "start ${std.text.repeat("y", 400)} --end"] {
+        let text = warned_of(what)
+        assert !text.contains("\n") && vitals.core.in_sight(text) == text && text.len() < 320
+        // Its first quote opens the command, and only the last one closes it.
+        assert text.starts_with("Careful: you already let it run \"") && text.ends_with(end) && text.split("\"").len() == 3
+    }
+    assert warned_of("start ${std.text.repeat("y", 400)} --end").contains("yy --end\"") && warned_of("start ${std.text.repeat("y", 400)} --end").contains("\"start yy")
+}
+
+test "the offer says what it covers, and holds without a word about a risk that is not there" {
+    assert kind_words(vitals.core.Given { kind: "command", what: "x" }).starts_with("Answer all to let it run this very command again without a question. That holds in this chat")
+    assert kind_words(vitals.core.Given { kind: "files", what: "x" }).starts_with("Answer all to let it change every file of this project without a question. That holds")
+    assert kind_words(vitals.core.Given { kind: "tool", what: "x" }).starts_with("Answer all to let it use this tool of this server again without a question, whatever it gives it. That holds")
+}

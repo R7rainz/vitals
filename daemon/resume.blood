@@ -202,6 +202,12 @@ fn with_unread_as(prompt: str, events: Vec<vitals.core.Event>, full: str -> str)
     "${why}You may not have read these earlier messages yet$ask:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
 }
 
+/// Whether the turn that begins now is also about what somebody other than the person wrote: it is told that, or goes on with such work.
+fn others_speak(events: Vec<vitals.core.Event>) -> bool {
+    let m = sort_mail(events)
+    m.mixed || m.told.any({ w => w.1 != "you" }) || m.asked.any({ w => w.1 != "you" })
+}
+
 /// What the newest `limit` saved events say about messages and turns, which is all that `sort_mail` looks at.
 pub fn mail_events(home: str, id: str, limit: u64) -> Vec<vitals.core.Event> needs { std.sys.Fs } {
     let works = ""
@@ -289,6 +295,8 @@ priv struct Mail {
     told: Vec<(str, str, str)> = []
     /// The requests that the newest turn is about: its own, and those before it whose work was not done.
     asked: Vec<(str, str, str)> = []
+    /// Another agent wrote to it in the middle of these.
+    mixed: bool = false
     /// The newest end of the work was one that nobody asked for.
     cut: bool
     /// The person stopped it, and no turn has begun since.
@@ -362,10 +370,13 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // One that came to a stopped agent just before its turn was over starts none.
                 if m.stopped && e.why != "you" { m.left.push(mail) } else { m.waiting.push(mail) }
             }
-            "read" => for i in 0..m.waiting.len() {
-                if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why {
-                    if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
-                    break
+            "read" => {
+                if e.why != "you" { m.mixed = true }
+                for i in 0..m.waiting.len() {
+                    if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why {
+                        if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
+                        break
+                    }
                 }
             }
             "later" => for text in e.waited() {
@@ -392,7 +403,10 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                     m.told = m.asked.filter { w => !m.left.contains(w) }
                     m.told.append_cloned(m.left)
                 } else {
-                    if !room { m.asked = [] }
+                    if !room {
+                        m.asked = []
+                        m.mixed = false
+                    }
                     m.asked.push(own.clone())
                     m.told = m.given.clone()
                     m.told.append_cloned(m.left)

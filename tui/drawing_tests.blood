@@ -19,6 +19,8 @@ test "news of a chat that nobody sees is kept and draws nothing, until something
     // Its state is in the top row, its name where it asks, and a helper belongs to the chat that is open.
     for next in [vitals.core.Agent { last_seq: 3, state: "needs_you", ..a.clone() }, vitals.core.Agent { last_seq: 4, name: "Page", ..a.clone() }, vitals.core.Agent { last_seq: 5, parent: "c", ..a.clone() }] { assert app.on_msg(record(next)) is .Redraw }
     assert app.watches("a") && app.on_msg(record(vitals.core.Agent { last_seq: 6, parent: "c", doing: "Reads", ..a.clone() })) is .Redraw
+    // So does a new question after an old one, and what the person said yes to for good.
+    for next in [vitals.core.Agent { last_seq: 5, parent: "c", question: 8, asks_step: true, ..a.clone() }, vitals.core.Agent { last_seq: 5, parent: "c", given: [vitals.core.Given { kind: "command", what: "make" }], ..a.clone() }] { assert app.needs_picture(a, next) }
     // Only a count: the next picture has it, and that is never more than a second away.
     assert app.on_msg(record(vitals.core.Agent { last_seq: 7, parent: "c", doing: "Reads", tokens_in: 70, ..a.clone() })) is .None
 }
