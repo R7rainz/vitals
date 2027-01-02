@@ -536,7 +536,9 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             }
             if e.kind == "tool" {
                 r.pause = FIRST_LOOK_MS
-                r.next_look = std.num.min(r.next_look, vitals.core.now_ms() + r.pause)
+                // One that is late already has to see this step too.
+                let now = vitals.core.now_ms()
+                r.next_look = std.num.min(std.num.max(r.next_look, now), now + r.pause)
             }
             if e.kind == "done" && e.why == vitals.core.ANSWERED {
                 // It had gone on by itself in that moment, and reads the prompt next.

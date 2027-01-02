@@ -64,7 +64,7 @@ pub shareable service Monitor {
 @derive(Copy, std.Eq)
 pub enum Look { All, Memory }
 
-pub enum Table { Here { rows: Vec<vitals.core.Row> }, Comes, Take }
+pub enum Table { Here { at: u64, rows: Vec<vitals.core.Row> }, Comes, Take }
 
 priv struct Seen { asked: u64, machine: Option<Machine>, memory_asked: u64 = 0, taking: u64 = 0, listed: u64 = 0, rows: Vec<vitals.core.Row> = [] }
 
@@ -94,7 +94,7 @@ pub layer Monitor.Live: Monitor {
     fn seen(m: Machine) { std.sync.Shared.with_mutex(state, { mut s => s.machine = .Some(m.clone()) }) }
     fn processes(due: u64, now: u64) -> Table {
         std.sync.Shared.with_mutex(state, { mut s =>
-            if s.listed >= due && s.listed <= now { return .Here { rows: s.rows.clone() } }
+            if s.listed >= due && s.listed <= now { return .Here { at: s.listed, rows: s.rows.clone() } }
             if s.taking >= due && !vitals.core.has_passed(s.taking, now, TAKING_MS) { return .Comes }
             s.taking = now
             .Take

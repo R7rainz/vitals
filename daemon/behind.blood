@@ -52,13 +52,13 @@ fn start_runner(turn: vitals.engines.Turn, setup: str, began: Vec<vitals.account
 fn Runner.look_if_due(mut r: Runner) needs { Monitor, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let now = vitals.core.now_ms()
     if now < r.next_look { return }
-    let rows = match Monitor.processes(r.next_look, now) {
-        .Here { rows } => rows
+    let (at, rows) = match Monitor.processes(r.next_look, now) {
+        .Here { at, rows } => (at, rows)
         .Comes => return
         .Take => {
             let rows = vitals.core.process_table()
             Monitor.listed(now, rows)
-            rows
+            (now, rows)
         }
     }
     let seen = vitals.core.look(rows, r.child.pid().to_u64(), r.now.seen)
@@ -67,7 +67,7 @@ fn Runner.look_if_due(mut r: Runner) needs { Monitor, vitals.core.Hub, std.sys.F
         keep_running(vitals.core.Hub.home(), r.now)
     }
     r.pause = std.num.min(r.pause * 2, LAST_LOOK_MS)
-    r.next_look = vitals.core.now_ms() + r.pause
+    r.next_look = at + r.pause
 }
 
 /// Waits a moment for more of what it says. `false` when nothing will come any more.
@@ -275,7 +275,8 @@ fn job_behind(id: str, mut held: Vec<Runner>) -> Option<Job>
     // Waiting takes no slot.
     Queue.asks_person(id)
     defer Queue.goes_on(id)
-    r.next_look = 0
+    // At once, and not with what another runner saw before.
+    r.next_look = vitals.core.now_ms()
     // The project's check had the same place on disk.
     keep_running(vitals.core.Hub.home(), r.now)
     let said = ""
