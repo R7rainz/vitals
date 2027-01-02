@@ -311,3 +311,22 @@ test "an ignored folder that becomes a file, or the other way round, does not en
         assert saves_sh(a.dir, "cat work built tool/x")? == "one\n1\n1"
     }
 }
+
+test "permissions come back also when the disk spells a name in another way than Git" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // On a Mac Git makes one letter of a letter and its accent, and does not see that only the case of a name changed.
+        let names = "k=$$(printf 'u\\314\\210.key')"
+        let _ = saves_sh(a.dir, "$names; echo one > \"$$k\"; echo one > Case.key; chmod 600 \"$$k\" Case.key")?
+        let _ = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "mv Case.key case.key")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "$names; echo two > \"$$k\"; echo two > case.key")?
+        let after = said(try save_files(home, a, false))
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "$names; cat \"$$k\" case.key; mode \"$$k\" case.key")? == "one\none\n600\n600"
+    }
+}

@@ -27,9 +27,14 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
     }
     // Git knows only 644 and 755. A private file must not become readable for others.
     let modes = (std.sys.Fs.read_text("${s.store}/modes-$before") ?? "").split("\0")
+    // These are the names on the disk. On a Mac Git can spell one in another way, and then only the file itself is the same.
+    let ids: Vec<std.sys.FileId> = []
+    for f in files { if id_of("${s.root}/$f") is .Some(id) { ids.push(id) } }
     for i in 0..modes.len() / 2 {
-        if !files.contains(modes[i * 2 + 1]) { continue }
-        set_mode("${s.root}/${modes[i * 2 + 1]}", modes[i * 2]) catch { _ => fail CopyError { message: "The files are back, but the permissions of ${modes[i * 2 + 1]} could not be" } }
+        let name = modes[i * 2 + 1].clone()
+        // Through a folder that is a link by now it would be another file.
+        if !files.contains(name) && !(id_of("${s.root}/$name") is .Some(id) && ids.contains(id) && !s.reachable(name).is_empty()) { continue }
+        set_mode("${s.root}/$name", modes[i * 2]) catch { _ => fail CopyError { message: "The files are back, but the permissions of $name could not be" } }
     }
     kept
 }

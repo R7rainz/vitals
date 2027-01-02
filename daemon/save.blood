@@ -225,7 +225,7 @@ priv fn Saves.feed(s: Saves, env: Vec<str>, args: Vec<str>, text: str) -> str ne
 
 /// `names` without those behind a folder that is now a link. They are no longer part of the project, and Git gives up
 /// when it hears of one.
-priv fn Saves.reachable(s: Saves, names: str) -> Vec<str> needs { std.sys.Fs } {
+fn Saves.reachable(s: Saves, names: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let folder = ""
     let linked = false
@@ -293,6 +293,9 @@ fn private_dir(path: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { 
     if info.kind is .Dir && info.mode & 0o777 != 0o700 { set_mode(path, "700")? }
     made.is_ok()
 }
+
+/// Which file of the disk has this name now, however the name is spelled.
+fn id_of(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } { (std.sys.Fs.lstat(path) ?? return .None).file_id() }
 
 fn set_mode(path: str, mode: str) needs { std.sys.Process } fails { CopyError } {
     let cmd = std.sys.command("chmod")
