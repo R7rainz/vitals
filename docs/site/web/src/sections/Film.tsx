@@ -15,7 +15,7 @@ import { clamp } from "@/space/lens"
 /// A phone gets a recording of the app in a narrow window, so that its words can be read there.
 type Told = { src: string; team: number; asks: [number, number]; steps: [number, number, number][] }
 const TOLD: Record<"wide" | "narrow", Told> = {
-  wide: { src: "film", team: 6.8, asks: [11.4, 16], steps: [[9.4, 3, 0.2], [9.7, 2, 0.25], [10.7, 0, 0.33], [10.9, 4, 0.5], [12.3, 3, 0.4], [13, 2, 0.5], [14.6, 4, 1], [16.8, 3, 0.6], [17.1, 2, 0.75], [19.5, 0, 0.67], [21.2, 3, 0.8]] },
+  wide: { src: "film", team: 6, asks: [9.6, 13.8], steps: [[7.9, 3, 0.2], [8.2, 2, 0.25], [9.2, 0, 0.33], [9.3, 4, 0.5], [10.5, 3, 0.4], [11.3, 2, 0.5], [13.1, 4, 1], [16.4, 3, 0.6], [16.6, 2, 0.75], [16.8, 0, 0.67], [20.5, 3, 0.8]] },
   narrow: { src: "film-phone", team: 7.5, asks: [13.6, 18.3], steps: [[11.6, 2, 0.25], [11.6, 3, 0.2], [12.7, 4, 0.5], [12.9, 0, 0.33], [14.5, 3, 0.4], [15, 2, 0.5], [16.8, 4, 1], [19.1, 2, 0.75], [19.3, 3, 0.6], [21.8, 0, 0.67], [23.7, 3, 0.8]] },
 }
 const RUN = 1.7
