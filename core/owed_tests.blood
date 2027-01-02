@@ -109,14 +109,18 @@ test "a lead hears of a piece with the others of its turn, and when it could not
             let _ = Hub.record(Event { kind: "user", agent: "two", why: "lead" })?
             Hub.not_told(first)
             let _ = Hub.record(Event { kind: "done", agent: "two" })?
-            assert [[p.at for p in h.pieces()] for h in Hub.collect("lead")?] == [[2], [2, 4]] && Hub.collect("lead")?.is_empty()
+            let again = Hub.collect("lead")?
+            assert [[p.at for p in h.pieces()] for h in again] == [[2], [2, 4]] && Hub.collect("lead")?.is_empty()
+            Hub.told(again)
             // A lead that stops a helper knows how that ends, but not what it had done before.
             for why in ["lead", "lead"] {
                 let _ = Hub.record(Event { kind: "user", agent: "one", why: why.clone() })?
                 let _ = Hub.record(Event { kind: "stopped", agent: "one" })?
             }
             Hub.heard("one")
-            assert [[p.at for p in h.pieces()] for h in Hub.collect("lead")?] == [[6]]
+            let last = Hub.collect("lead")?
+            assert [[p.at for p in h.pieces()] for h in last] == [[6]]
+            Hub.told(last)
         }
         let bad: Vec<str> = []
         assert !load_agents(tmp.path(), mut bad)?.any({ a => a.owes() })

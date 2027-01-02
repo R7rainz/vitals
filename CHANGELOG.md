@@ -15,6 +15,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
 - `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
 - `/compact` makes a long conversation short: the agent goes on from a summary, and each message costs less again. Your chat stays whole on the screen. Say what matters with it: `/compact keep the numbers`. If it goes wrong or you stop it, the agent still knows everything.
+- In `ask`, answer `all` to say yes to every step of that kind in this chat: the very same command, changes to files in the project, or one tool of an MCP server. The question says what it covers. `/yes` shows what you gave and takes it back.
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvchad`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
 - A small heartbeat runs while an agent works, as on a monitor, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
@@ -25,6 +26,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - More colours around the chat, and each means one thing everywhere: every agent has a sign in the colour of its state, and mode, model, folder and branch have one each. Numbers go from green to yellow to red as they fill up, and keys and commands stand out from their words.
 - Thin lines set things apart: the list from the chat, the name of the chat from its text, and a frame around the message box and everything that opens. The frame of the box is in the colour of a question while an agent asks you something. In a small window there are none, so the text keeps its room.
 - While helpers work, the chat says that Ctrl+C stops them too, and how many.
+- A thin line stands between chats side by side (`v`).
 - `Ctrl+H`, `J`, `K` and `L` go left to the list, down to the message box, up to the chat and right again, as between windows in Vim. `Ctrl+K` no longer deletes the rest of a line.
 - In every box you type in, `Option+Backspace` takes back a word, `Option+Left` and `Option+Right` move by words, `Option+D` takes the next word, and `Cmd+Backspace` takes back the line, in terminals that send these keys.
 
@@ -36,6 +38,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - Each of your limits has a small bar beside its number, such as `week  ▄▄▖▁▁ 52%`.
 - Ask for something new while an agent is busy, and it can give that to a helper instead of making you wait. It can also have a helper review its own work. It does not split one job by itself yet: write `/team` in front for that.
 - An agent hears of a quick helper at once, also while another one still works on something else, and of a helper that left a server running.
+- What helpers report stands in the chat of their lead as one row for each: its name, how it went and how its answer begins. Enter shows all of it. What was meant only for the agent is gone from there.
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
 - The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - A click on a notification brings you to the agent it is about: the window that shows its chat comes to the front, or else the one you used last. Before, every open window went to that chat and none came to the front.
@@ -67,6 +70,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - With very many agents at once on a busy computer, a window could go on showing one at work that had long finished. Vitals notices now when a window missed something, and the window brings itself up to date.
 - When you switch a chat to `plan` or `ask`, or take back `/trust`, a turn that runs now ends as it began. The chat says so, also of helpers, and after `/trust off` of other chats in the project. Stop ends it at once. Nothing after that turn can do more than you set: no repair after a failed check, and no agent that waits for its command in the background. That command runs on, and the agent hears when it has ended. Before, an agent could sometimes go on with its old rights.
 - An agent no longer misses a result of its helpers when you write to a helper that has just finished, when the agent gives that helper more work or writes to it while it works for you, or when you had stopped the agent. A helper that waits for another one now also starts when you stopped a server that the other one had left running.
+- The result of a helper is no longer lost when Vitals or the computer is cut off in the moment it reaches the agent that leads it, nor when a message of yours goes first and you then stop that turn. It comes with your next message.
 - Text that stands unsent in the message box of a window stays there. Before, another window that you opened meanwhile had the same text in its box, and Enter there sent it a second time. When a window is closed or has crashed, one that you open later still offers you its text.
 - After an update, every open window becomes the new version by itself, in the same chat and with what you had typed. Before, a window from before the update could go on for hours and show messages as waiting that had long been answered.
 - In Rex, a pane with a chat at rest could stay empty until the mouse moved over it. Vitals now gives Rex a reason to draw it every second, which should end that. If you still see an empty pane, please report it.
@@ -79,9 +83,12 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - An agent that you stop together with its helpers stays stopped. Now and then the report of a helper started it again a moment later. What its helpers and other agents had told it by then is no longer lost: it reads that with your next message, and until then the chat shows it.
 - In a narrow window the first choices of a new chat no longer begin with stray dots.
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
+- In a narrow window `/usage` shows the whole name of each account, model and chat over its numbers, when it does not fit beside them.
+- A helper that has its place but takes long to start no longer looks as if it still waited for one. It counts as working, and its lead hears the same.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 - A message that waited for the next turn is kept when Vitals is killed or the computer goes down right as the turn before it ends. The chat offers to go on with it. Before, it stood there as waiting and was never read.
+- An agent changes no settings, automations or reminders in your name in a turn that also has what another agent wrote to it before, such as after a stop. It noticed that only of messages that came during the turn.
 
 ## 0.1.1 (2026-12-31)
 

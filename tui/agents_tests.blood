@@ -72,6 +72,27 @@ test "a yes to a question that is not all in sight opens the chat, with the yes 
     assert !app.calls.any({ c => c is .Prompt { .. } })
 }
 
+test "a yes to all of a kind opens the chat too, from the lit agent and by its name, and to a question in words it is an answer" {
+    for (typed, by_name) in [(" All", false), ("@Agent b all", true)] {
+        let app = over()
+        app.agents[app.find("b") ?? 0].asks_step = true
+        press(mut app, typed)
+        enter(mut app)
+        let sent = app.calls[0].clone()
+        assert sent is .Prompt { id: "b", question: 0, .. }
+        app.calls.clear()
+        let _ = app.on_msg(.Refused { call: sent, why: "A yes has to name its question, which is number 7" })
+        app.fit(120, 40, 10_000)
+        assert !app.is_overview() && app.cursor == "b" && std.text.ascii_lower_str(app.box.input.text()) == "all" && app.note.starts_with("Read all of it first")
+        assert !app.calls.any({ c => c is .Prompt { .. } })
+        // No step waits here: the agent asked which of them it should take.
+        let other = over()
+        press(mut other, typed)
+        enter(mut other)
+        assert other.calls == [Call.Prompt { id: "b", text: "${if by_name { "all" } else { "All" }}", question: 7, mode: "auto" }]
+    }
+}
+
 test "above the first agent nothing is lit, and a message starts a new chat without leaving the overview" {
     let app = over()
     let _ = app.on_key(terminal.KEY_UP, 0)

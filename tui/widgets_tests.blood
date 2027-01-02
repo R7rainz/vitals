@@ -51,6 +51,12 @@ test "the login stands over its limits, and in a narrow last row it loses its en
     assert foot_in(app, 13) == "tokens  39.2k" && foot_in(app, 12).is_empty() && foot_in(app, 24).starts_with("one@") && foot_in(app, 24).contains("…")
 }
 
+test "one that has its place already counts as working and not as waiting" {
+    let app = numbered(.None)
+    app.agents = [some_agent("a", "working"), vitals.core.Agent { phase: "prepares", ..some_agent("b", "queued") }, vitals.core.Agent { phase: "starts", ..some_agent("c", "queued") }, some_agent("d", "queued")]
+    assert says(app, "working") == ["working|3"] && says(app, "queued") == ["waiting|1"]
+}
+
 test "the account is the one of the open chat, or the one a new chat would take" {
     let app = numbered(.None)
     assert says(app, "account") == ["|one@example.com"]

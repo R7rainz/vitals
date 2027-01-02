@@ -167,6 +167,8 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let agent = found.clone()
     // A process that goes on by itself is in its turn already, and keeps what that began with.
     let goes_on = job.from == ITSELF && !held.is_empty_linear()
+    // It has its slot, so from here on nothing says that it waits for one, however long a busy computer takes.
+    prepares(agent.id, vitals.core.STARTING)
     agent.mode = if goes_on { found.turn_mode.clone() } else { vitals.core.stricter(agent.mode, job.mode) }
     // Read in this order: closing presses Stop for everyone, after it has closed the queue. So this tells who pressed it.
     let asked = stop_asked(agent.id)
@@ -224,6 +226,7 @@ priv fn run_job(job: Job, port: u64, user: str, vars: Vec<(str, str)>, mut held:
     let prompt = with_undo_note(with_unread_as(vitals.core.told(vitals.skills.with_skill(job.prompt, home, user, agent.dir), job.note), recent, { words => vitals.skills.with_skill(words, home, user, agent.dir) }), recent)
     let (put_aside, unchecked) = left_open(recent)
     if put_aside { prompt = "${lost_text(put_aside_work(home, agent.id))}${vitals.engines.person_text(prompt, can_lead(agent, agent.mode))}" }
+    if job.from == "you" && others_speak(recent) { tell(agent.id, "mixed", "It also goes by what other agents wrote to it before") }
     // Before the last look for a Stop. So whoever pressed it and saw that nothing had begun is heard here, and nothing starts.
     Queue.begins(agent.id, setup_of(found))
     defer Queue.ended(agent.id)

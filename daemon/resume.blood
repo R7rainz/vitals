@@ -204,6 +204,12 @@ fn with_unread_as(prompt: str, events: Vec<vitals.core.Event>, full: str -> str)
     "${why}You may not have read these earlier messages yet$ask:\n\n${std.text.join(due, "\n\n")}\n\nThe newest message:\n$told"
 }
 
+/// Whether the turn that begins now is also about what somebody other than the person wrote: it is told that, or goes on with such work.
+fn others_speak(events: Vec<vitals.core.Event>) -> bool {
+    let m = sort_mail(events)
+    m.mixed || m.told.any({ w => w.1 != "you" }) || m.asked.any({ w => w.1 != "you" })
+}
+
 /// What the newest `limit` saved events say about messages and turns, which is all that `sort_mail` looks at.
 pub fn mail_events(home: str, id: str, limit: u64) -> Vec<vitals.core.Event> needs { std.sys.Fs } {
     let works = ""
@@ -285,10 +291,14 @@ priv struct Mail {
     due: Vec<(str, str, str)>
     /// Given to the newest turn, or to two whose prompts came at once, while no engine has shown a sign of life yet.
     given: Vec<(str, str, str)>
+    /// Reports on record whose turn has not begun, because a message in the line went first.
+    behind: Vec<(str, str, str)> = []
     /// Everything the newest turn was told, with its own request, until its engine has done or said something.
     told: Vec<(str, str, str)> = []
     /// The requests that the newest turn is about: its own, and those before it whose work was not done.
     asked: Vec<(str, str, str)> = []
+    /// Another agent wrote to it in the middle of these.
+    mixed: bool = false
     /// The newest end of the work was one that nobody asked for.
     cut: bool
     /// The person stopped it, and no turn has begun since.
@@ -348,6 +358,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             }
             _ => {}
         }
+        // That turn is over, and theirs comes next. Unless the line was cleared: then they go with the next prompt.
+        if pauses || ends || (e.kind == "done" && !ends_short(e)) {
+            let over = std.mem.take(mut m.behind)
+            if pauses || asks || (e.kind == "stopped" && e.why != vitals.core.NEXT) { m.left.append_move(over) } else { m.given.append_move(over) }
+        }
         match e.kind {
             "need" => asks = !pauses
             // From here on the line takes messages again, as in any turn.
@@ -357,10 +372,13 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // One that came to a stopped agent just before its turn was over starts none.
                 if m.stopped && e.why != "you" { m.left.push(mail) } else { m.waiting.push(mail) }
             }
-            "read" => for i in 0..m.waiting.len() {
-                if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why {
-                    if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
-                    break
+            "read" => {
+                if e.why != "you" { m.mixed = true }
+                for i in 0..m.waiting.len() {
+                    if m.waiting[i].0 == vitals.core.told(e.text, e.detail) && m.waiting[i].1 == e.why {
+                        if (try m.waiting.remove(i)) is .Ok(w) { fresh.push(w.clone()) }
+                        break
+                    }
                 }
             }
             "later" => for text in e.waited() {
@@ -387,13 +405,18 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                     m.told = m.asked.filter { w => !m.left.contains(w) }
                     m.told.append_cloned(m.left)
                 } else {
-                    if !room { m.asked = [] }
+                    if !room {
+                        m.asked = []
+                        m.mixed = false
+                    }
                     m.asked.push(own.clone())
                     m.told = m.given.clone()
                     m.told.append_cloned(m.left)
                     m.told.push(own)
                 }
                 room = false
+                // It comes from the line, so it begins now.
+                if !e.call.is_empty() { m.behind.append_move(std.mem.take(mut m.given)) }
                 // What is still in it belongs to a prompt just before this one, whose turn has not begun.
                 m.given.append_move(std.mem.take(mut m.left))
                 // The person may stop this turn before it begins, but not what the helpers did. That is reported only once.

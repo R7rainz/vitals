@@ -57,7 +57,7 @@ pub struct Agent {
     pub asked_in: u64 = 0
     /// Number of the event with which its lead joined in a turn that somebody else had begun, else 0. What it said before that is not for the lead.
     pub joined: u64 = 0
-    /// Whether it read a message of another agent in this turn. Then not all that it wants is what the person asked for.
+    /// Whether it read a message of another agent in this turn, or was told one with its prompt. Then not all that it wants is what the person asked for.
     pub mixed: bool = false
     /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
     pub unattended: u64 = 0
@@ -100,6 +100,8 @@ pub struct Agent {
     /// The engine's own conversation id. Only valid on `session_account`.
     pub session: str = ""
     pub session_account: str = ""
+    /// What the person said yes to for more than one step.
+    pub given: Vec<Given> = []
     /// Whether that conversation was ever shortened. Then its engine does not know all of this chat word for word.
     pub shortened: bool = false
     /// The person wants that after the turn that runs.
@@ -172,6 +174,22 @@ pub fn Agent.is_pending(a: Agent) -> bool { (a.is_running() && !a.answered) || (
 /// Whether it waits for the connection. What waits for the person instead is `needs_you`.
 pub fn Agent.is_offline(a: Agent) -> bool { a.paused && a.resumes == 0 && a.state != "needs_you" }
 
+/// A yes that holds in one chat for every step of a kind. Which step is of that kind is decided in daemon/kinds.blood.
+@derive(std.Json)
+pub struct Given {
+    /// The question that it answered.
+    pub number: u64 = 0
+    /// `command`, `files` or `tool`.
+    pub kind: str
+    /// The command, the folder, or the tool and its server.
+    pub what: str
+    /// What else has to be as it was when they said it.
+    pub seal: str = ""
+}
+
+/// Whether a yes for a kind counts in what it does now: the chat is in `ask`, and the person asked for this and nobody else.
+pub fn Agent.works_for_person(a: Agent) -> bool { a.is_busy() && a.mode == ASK && a.asked_by == "you" && !a.mixed && a.unattended == 0 }
+
 /// Whether the event still fits when it comes to be written. The one who sends it decided on what it saw a moment ago, and in
 /// between the person may have pressed Stop: then nothing may wait or go on by itself any more.
 pub fn Agent.takes(a: Agent, e: Event) -> bool {
@@ -186,6 +204,8 @@ pub fn Agent.takes(a: Agent, e: Event) -> bool {
     // One at a time, so a yes is never about a step the person did not see.
     if e.kind == "need" && e.why == STEP { return a.is_busy() }
     if e.kind == "answer" { return a.asks_step && e.call == "${a.question}" }
+    if e.kind == "by_yes" { return a.works_for_person() && a.given.any({ g => "${g.number}" == e.detail }) }
+    if e.kind == "yes_ends" { return a.given.any({ g => e.call.is_empty() || "${g.number}" == e.call }) }
     true
 }
 
@@ -251,7 +271,13 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     // A turn with a number was a message that waited. Before any other nothing waited, except while a question was open.
     if e.kind == "read" || (e.kind == "user" && !e.call.is_empty()) { a.unread = std.u64.saturating_sub(a.unread, 1) } else if e.kind == "user" && a.state != "needs_you" { a.unread = 0 }
     match e.kind {
-        "closed" => a.closed = e.why.clone()
+        "closed" => {
+            a.closed = e.why.clone()
+            a.given = []
+        }
+        // It may have been deleted, and was not closed then.
+        "opened" => a.given = []
+        "yes_ends" => a.given.retain({ g => !e.call.is_empty() && "${g.number}" != e.call })
         "attended" => {
             a.unattended = 0
             // The time of that word and not of now, so that it counts once whatever the clock does.
@@ -309,6 +335,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             }
         }
         "say" => { if a.state == "working" { a.doing = headline(e.text) } }
+        "mixed" => a.mixed = true
         "read" => {
             if e.why == "you" {
                 a.unattended = 0
@@ -345,6 +372,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
             a.name = now.name.clone()
             a.model = now.model.clone()
             a.effort = now.effort.clone()
+            // They said it under other rules.
+            if a.mode != now.mode { a.given = [] }
             a.mode = now.mode.clone()
         }
         "waits" => {
@@ -392,6 +421,10 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         }
         "answer" => {
             if !a.asks_step { return }
+            if e.ok && (try std.json.decode<Given>(e.detail)) is .Ok(g) {
+                a.given.retain({ x => x.kind != g.kind || x.what != g.what })
+                a.given.push(g)
+            }
             a.state = "working"
             a.doing = if e.ok { "Goes on" } else { "Goes on without that step" }
             a.question = 0

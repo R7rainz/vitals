@@ -74,6 +74,7 @@ pub fn lines_of(item: Item, who: str, look: Look, width: u64) -> Vec<Line> {
         } else {
             out.push(Line { pieces: [tagged("thought", .Soft), Piece { text: first_words(item.text, width - TOOL), ink: .Soft }] })
         }
+        .Asked | .Wrote if !item.about.is_empty() => report_lines(item, who, look, width, mut out)
         .Asked | .Wrote => {
             // From another agent it has its name on a line of its own, and not the colour of the person.
             let named = !mine && !(item.why is "" | "you")
@@ -179,16 +180,21 @@ priv fn counted(count: str) -> Vec<Piece> {
 }
 
 /// Gives a question its colour: the first words of one that a yes acts on or of a plan, all of a short one, and the end of a long one, where
-/// the agent asks. What Vitals adds at the end about how to answer is quiet.
+/// the agent asks. What Vitals adds at the end about how to answer is quiet, except for its warning, see `warning` in daemon/kinds.blood.
 priv fn Item.light_question(i: Item, mut body: Vec<Line>) {
     let n = body.len()
     let (from, to): (u64, u64) = (0, n)
-    if i.wants_yes { to = body.find_index({ l => l.pieces.is_empty() }) ?? n } else if i.text.len() > SHORT { for k in 0..n { if body[k].pieces.is_empty() { from = k } } }
+    if i.wants_yes { to = body.find_index({ l => join_text(l.pieces).is_empty() }) ?? n } else if i.text.len() > SHORT { for k in 0..n { if body[k].pieces.is_empty() { from = k } } }
     for k in from..to { for p in mut body[k].pieces { if p.ink is .Text | .Strong { p.ink = .Ask } } }
     if !i.wants_yes { return }
     let k = n
-    while k > to && !body[k - 1].pieces.is_empty() { k -= 1 }
-    if k > to && k < n && join_text(body[k].pieces).starts_with("Answer yes ") { for j in k..n { for p in mut body[j].pieces { p.ink = .Soft } } }
+    while k > to && !join_text(body[k - 1].pieces).is_empty() { k -= 1 }
+    if k <= to || k >= n || !join_text(body[k].pieces).starts_with("Answer yes ") { return }
+    let ink: Ink = .Soft
+    for j in k..n {
+        if body[j].glue is .None && join_text(body[j].pieces).starts_with("Careful: ") { ink = .Careful }
+        for p in mut body[j].pieces { p.ink = ink }
+    }
 }
 
 /// `changed   README.md` with `+2 -1` and `right` at the edge, the word in the ink of its kind. For a command, what it is for and then the
@@ -228,7 +234,7 @@ priv fn step_lines(item: Item, look: Look, width: u64, mut out: Vec<Line>) {
     let bad = item.state is .Failed
     let under = if width < SLIM { 2 } else { TOOL }
     let took = if item.took >= 1000 { span(item.took) } else { "" }
-    out.push(headline(item, took, width))
+    out.push(headline(item, if item.by_yes { "$BY_YES  $took".trim() } else { took }, width))
     if item.open {
         for (label, value) in given(item.input) {
             out.push(Line { indent: under, pieces: [Piece { text: label.clone(), ink: .Soft }] })
