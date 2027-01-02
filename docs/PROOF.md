@@ -31,7 +31,8 @@ computer of GitHub, in your own fork too.
 - **Everything counts.** Each program gets a throwaway folder whose name is in its environment. By that name the script finds every process
   that belongs to it, also those that cut themselves loose, such as the background part of Vitals and of jcode.
 - **Memory** is the footprint on a Mac, the number that Activity Monitor shows. On Linux it is the process' own memory and its share of what
-  it has together with others (`Pss`). Read after a minute of rest, because jcode gives half of it back after about 30 seconds.
+  it has together with others (`Pss`). One and five windows are measured apart, each from a fresh
+  start. Read after a minute of rest, because jcode gives half of it back after about 30 seconds.
 - **Is a minute enough?** `settle` opens all programs once and reads the memory after 1, 2 and 3 minutes, with one and with five windows. It
   names every program that still fell by more than 5%, whoever that helps.
 - **A long chat** is Vitals alone and no comparison: a chat of 6 MB whose last answer has 1 MB. `long` tells the most it ever took, as the

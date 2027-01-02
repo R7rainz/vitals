@@ -169,52 +169,63 @@ def said(text):
     print(f"{datetime.datetime.now():%H:%M:%S} {text}, load {os.getloadavg()[0]:.1f}", file=sys.stderr, flush=True)
 
 
+def one_at_rest(tools, seen):
+    """Starting, and the memory of one window."""
+    windows = []
+    for name, t in tools.items():  # one after the other, and each has time to finish what it does after its start
+        t.first, took = t.open()
+        rest([t.first], 3)
+        seen[name][0].append(took[0]), seen[name][1].append(took[1])
+        keep("rest", name, first_start_ms=took)
+    for name, t in tools.items():  # what stays in the background is running now
+        t.first.shut()
+        time.sleep(1)
+        w, took = t.open()
+        windows.append(w)
+        rest(windows, 3)
+        seen[name][2].append(took[0]), seen[name][3].append(took[1])
+        keep("rest", name, later_start_ms=took)
+    rest(windows, REST)
+    for name, t in tools.items():
+        seen[name][4].append(t.profile.memory())
+        keep("rest", name, memory_1_window_mb=seen[name][4][-1])
+
+
+def five_at_rest(tools, seen):
+    """Memory and processor time of five windows. They are opened at once and not added to the one that rested: in an empty home jcode starts its
+    background part anew when a window opens after more than a minute, and in our runs that window often stayed blank."""
+    windows = []
+    for _ in range(5):
+        for t in tools.values():
+            windows.append(t.open()[0])
+            rest(windows, 1)
+    rest(windows, REST)
+    for name, t in tools.items():
+        seen[name][5].append(t.profile.memory())
+        keep("rest", name, memory_5_windows_mb=seen[name][5][-1])
+    before = {name: t.profile.seconds() for name, t in tools.items()}
+    rest(windows, 60)
+    for name, t in tools.items():
+        seen[name][6].append((t.profile.seconds() - before[name]) * 1000)
+        keep("rest", name, processor_ms_in_a_minute=seen[name][6][-1])
+
+
 def at_rest():
     count, names, lost = runs(10), installed(TOOLS), []
     seen = {n: [[] for _ in range(7)] for n in names}
     for run in range(count):
-        said(f"rest, run {run + 1} of {count}")
-        # Another one begins each time, because it opens beside the fewest windows.
-        tools, windows = {n: Tool(n) for n in names[run % len(names):] + names[:run % len(names)]}, []
-        try:
-            for name, t in tools.items():  # one after the other, and each has time to finish what it does after its start
-                t.first, took = t.open()
-                rest([t.first], 3)
-                seen[name][0].append(took[0]), seen[name][1].append(took[1])
-                keep("rest", name, first_start_ms=took)
-            for name, t in tools.items():  # what stays in the background is running now
-                t.first.shut()
-                time.sleep(1)
-                w, took = t.open()
-                windows.append(w)
-                rest(windows, 3)
-                seen[name][2].append(took[0]), seen[name][3].append(took[1])
-                keep("rest", name, later_start_ms=took)
-            rest(windows, REST)
-            for name, t in tools.items():
-                seen[name][4].append(t.profile.memory())
-                keep("rest", name, memory_1_window_mb=seen[name][4][-1])
-            for _ in range(4):
+        for part in (one_at_rest, five_at_rest):
+            said(f"rest, run {run + 1} of {count}, {part.__name__}")
+            # Another one begins each time, because it opens beside the fewest windows.
+            tools = {n: Tool(n) for n in names[run % len(names):] + names[:run % len(names)]}
+            try:
+                part(tools, seen)
+            except Exception as e:  # all are open together, so this ends for all of them. What was measured before counts
+                broke_off("rest", "all", e)
+                lost.append(f"Run {run + 1} broke off. {str(e).splitlines()[0]}")
+            finally:
                 for t in tools.values():
-                    windows.append(t.open()[0])
-                    # As a person would. In an empty home jcode starts its background part anew once, when a window opens after a minute, and one
-                    # that opens in the same moment can stay blank.
-                    rest(windows, 1)
-            rest(windows, REST)
-            for name, t in tools.items():
-                seen[name][5].append(t.profile.memory())
-                keep("rest", name, memory_5_windows_mb=seen[name][5][-1])
-            before = {name: t.profile.seconds() for name, t in tools.items()}
-            rest(windows, 60)
-            for name, t in tools.items():
-                seen[name][6].append((t.profile.seconds() - before[name]) * 1000)
-                keep("rest", name, processor_ms_in_a_minute=seen[name][6][-1])
-        except Exception as e:  # all are open together, so this run ends for all of them. What it has measured before counts
-            broke_off("rest", "all", e)
-            lost.append(f"Run {run + 1} broke off. {str(e).splitlines()[0]}")
-        finally:
-            for t in tools.values():
-                t.profile.end()
+                    t.profile.end()
     how = f"middle of {count} runs (lowest to highest)"
     table(f"Starting, {how}", ["First text, first start", "Ready for typing, first start", "First text, later", "Ready for typing, later"],
           {n: [cell(v, " ms") for v in s[:4]] for n, s in seen.items()})
