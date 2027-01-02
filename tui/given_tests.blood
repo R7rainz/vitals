@@ -133,3 +133,10 @@ test "what a chat that is not open says about a yes comes with its history" {
     has_said(mut app, [ev(1, "user", "Test it"), step(2, "tool", "c1"), vitals.core.Event { call: "c1", ..ev(3, "by_yes", "") }])
     assert app.whole_chat().contains(BY_YES)
 }
+
+test "the yes of an agent with a key can come before its step, which then has the plain name of the tool" {
+    let s = Story.new("a1", 0)
+    let ours = vitals.core.Event { call: "t1", tool: "run_command", detail: "{}", ..ev(3, "tool", "") }
+    let _ = s.fill([ev(1, "user", "hi"), vitals.core.Event { tool: "run_command", ..ev(2, "by_yes", "") }, ours, vitals.core.Event { call: "t1", ..ev(4, "result", "") }, vitals.core.Event { seq: 5, call: "t2", ..ours.clone() }])
+    assert [i.by_yes for i in s.items if i.kind is .Step] == [true, false] && s.by_yes.is_empty()
+}
