@@ -112,7 +112,7 @@ class Window:
     def opens(self, limit=60):
         """Milliseconds to the first text, 20 letters or more, and until a typed letter shows."""
         first, typed, ended = None, 0, ""
-        # The others go on drawing, and a program whose terminal reads nothing stands still. So did jcode's next window then.
+        # The others go on drawing, and a program whose terminal reads nothing stands still.
         alive = {w.fd: w for w in Window.shown}
         while time.perf_counter() < self.began + limit:
             for fd in select.select(list(alive), [], [], 0.005)[0]:

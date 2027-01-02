@@ -195,7 +195,11 @@ def at_rest():
                 seen[name][4].append(t.profile.memory())
                 keep("rest", name, memory_1_window_mb=seen[name][4][-1])
             for _ in range(4):
-                windows += [t.open()[0] for t in tools.values()]
+                for t in tools.values():
+                    windows.append(t.open()[0])
+                    # As a person would. In an empty home jcode starts its background part anew once, when a window opens after a minute, and one
+                    # that opens in the same moment can stay blank.
+                    rest(windows, 1)
             rest(windows, REST)
             for name, t in tools.items():
                 seen[name][5].append(t.profile.memory())

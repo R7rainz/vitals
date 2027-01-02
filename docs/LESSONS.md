@@ -324,6 +324,6 @@ start one.
   draws most would have paid most at 50 windows, and that was not Vitals. Look only at what is new, and ask of every measuring loop whom its own cost hits.
 - **The same benchmark gave Vitals the person's real chats.** `VITALS_HOME` was empty, but its first page also looks in `~/.jcode` and `~/.claude`, and that took
   up to 90 MB for a minute. An empty profile means every folder the program reads. Look with `lsof` or a second home whether something real is in reach.
-- **A window of jcode stayed blank in 9 of 10 runs, and it was our script.** While it opened one window it read none of the others. A program whose terminal
-  reads nothing stands still in the middle of drawing, and the next window waited for it. Whoever opens terminals reads all of them, all the time, and
-  before another program gets the blame, look with `sample` at what it waits for.
+- **A window of jcode stayed blank in 9 of 10 runs, and our first two answers were wrong.** In an empty home jcode starts its background part anew once, when a
+  window opens after a minute, and our script opened 16 windows in that moment, which nobody does. Before another program gets the blame, look with `sample`
+  and in its own log at what it waits for, and run the repair before you write down the cause. Between two windows a second passes now, for all programs.
