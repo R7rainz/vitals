@@ -312,6 +312,33 @@ test "an ignored folder that becomes a file, or the other way round, does not en
     }
 }
 
+test "an undo leaves alone what is in an ignored folder that took the place of a file before its turn" {
+    provide { std.sys.Host } {
+        for by_turn in [true, false] {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = "${tmp.path()}/home"
+            let a = saves_agent(tmp.path())?
+            let change = "rm data; mkdir data; echo mine > data/mine"
+            let _ = saves_sh(a.dir, "echo data/ > .gitignore; echo old > data; git add .; git commit -qm two")?
+            // So that the next turn starts without Git, from what the end of this one noted.
+            if by_turn { grow_old() }
+            let _ = said(try save_files(home, a, true))
+            if by_turn {
+                let _ = saves_sh(a.dir, change)?
+                grow_old()
+            }
+            let _ = said(try save_files(home, a, false))
+            if !by_turn { let _ = saves_sh(a.dir, change)? }
+            let before = said(try save_files(home, a, true))
+            let _ = saves_sh(a.dir, "echo none > .gitignore")?
+            let after = said(try save_files(home, a, false))
+            let _ = said(try take_back(home, a, before, after, after))
+            assert saves_sh(a.dir, "cat .gitignore data/mine")? == "data/\nmine"
+        }
+    }
+}
+
 test "permissions come back also when the disk spells a name in another way than Git" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

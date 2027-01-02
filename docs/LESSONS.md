@@ -317,3 +317,5 @@ start one.
 - **On a Mac a private file was open to all after an undo, when its name had an accent.** Git joins a letter and its accent, the disk keeps them apart, and a
   name that only changed its case stays the old one for Git. `std.sys.Fs.resolve` gives back what you wrote. Names from Git compare with names from Git, and
   with any other only by the file itself (`id_of`).
+- **An undo took files that its turn had not made.** `git status` says nothing of an ignored folder as long as the index holds a file of that name.
+  So the list of what a turn may not touch lacked it. When something was deleted, ask for what is ignored again after `git add`.

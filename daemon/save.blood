@@ -73,6 +73,11 @@ priv fn Saves.save(s: Saves, was: Settled, starts: bool, again: bool) -> str nee
         write_note("${s.store}/what", specs)?
         let _ = s.git(["add", "-A", "--pathspec-from-file=${s.store}/what", "--pathspec-file-nul"])?
         tree = s.git(["write-tree", "--missing-ok"])?
+        // As long as we had the file, Git did not say that an ignored folder has taken its place.
+        if found.gone {
+            found = found_by(readable_names(run_git_exact(s.command(status))?)?)
+            if starts { write_saved(list, "${found.ignored}${found.nested}")? }
+        }
     }
     let is_new = last.is_empty() || tree != last_tree
     let asks: Vec<std.sys.Command> = []
@@ -392,8 +397,9 @@ fn Saves.note_modes(s: Saves, commit: str, modes: str) needs { std.sys.Fs } fail
     if !modes.is_empty() { write_saved("${s.store}/modes-$commit", modes)? }
 }
 
-/// What `git status` found: ignored files, other repositories inside this one, and whether anything else differs from the newest save point.
-priv struct Found { ignored: str = "", nested: str = "", changed: bool = false }
+/// What `git status` found: ignored files, other repositories inside this one, whether anything else differs from the newest save point, and whether
+/// a file of that is gone.
+priv struct Found { ignored: str = "", nested: str = "", changed: bool = false, gone: bool = false }
 
 priv fn found_by(status: str) -> Found {
     let out = Found {}
@@ -404,6 +410,7 @@ priv fn found_by(status: str) -> Found {
         // Of the files that Git does not know yet it lists only other repositories as a folder.
         path = std.text.strip_prefix(entry, "?? ") ?? ""
         if path.ends_with("/") { out.nested.push("$path\0") } else { out.changed = true }
+        if entry.starts_with(" D") { out.gone = true }
     }
     out
 }
