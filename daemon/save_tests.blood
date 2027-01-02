@@ -108,7 +108,7 @@ test "the first file that is tracked although a rule ignores it is saved from th
         let _ = saves_sh(a.dir, "echo out > .gitignore; mkdir out; echo 1 > out/kept; echo 1 > out/left")?
         let _ = said(try save_files(home, a, true))
         let _ = saves_sh(a.dir, "git add -f out/kept")?
-        let before = said(try save_files(home, a, true, root_known(home, a)))
+        let before = said(try save_files(home, a, true, root_of(home, a)?))
         let _ = saves_sh(a.dir, "echo 2 > out/kept; echo 2 > out/left")?
         assert said(try changed_files(home, a, before, said(try save_files(home, a, false)))) == "M\tout/kept"
     }
@@ -202,7 +202,7 @@ test "a remembered Git that is gone, broken or a folder is looked up again" {
         let home = "${tmp.path()}/home"
         let a = saves_agent(tmp.path())?
         let first = said(try save_files(home, a, true))
-        let file = "$home/agents/${a.id}/saves/program"
+        let file = "$home/git-program"
         let right = std.sys.Fs.read_text(file)?
         assert right.ends_with("/git")
         let _ = saves_sh(tmp.path(), "mkdir folder; echo 'exit 1' > broken; chmod +x broken; echo text > no-program")?
