@@ -148,7 +148,7 @@ Only the app opens panes. There is no tool and no HTTP call for it, so an agent 
 ## Save points
 
 Before and after each turn `daemon/save.blood` saves the files of the project in a Git store of our own, in the agent's folder. The person's
-repository is only read. What the two differ in is the change of the turn, and an undo touches nothing else.
+repository is only read. What the two differ in is the change of the turn, and an undo (`daemon/undo.blood`) touches nothing else.
 
 To start Git costs more than to look at a thousand files. So `daemon/settled.blood` first compares names, permissions, sizes, inodes and times
 with the last full save, and the rules, `HEAD`, index and object folders of the project's Git with those at its start. When all is the same, the

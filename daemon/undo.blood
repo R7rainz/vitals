@@ -1,0 +1,109 @@
+/// Takes back what a turn changed, and keeps a copy of every file it removes or changes. What a save point holds is decided in save.blood.
+/// The rule above all others is the one there: an undo may only remove or change what the turn itself added or changed.
+namespace vitals.daemon
+
+/// Takes back what changed from `before` to `after`. Refuses when one of those files was changed again since, up to
+/// `now`: guessing where the old lines belong could spoil the newer work. Returns the folder with a copy of every file
+/// it removed or changed, or nothing when there was none.
+pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let s = open_saves(home, a)?
+    let files = s.differ(before, after)?
+    let later = s.differ(after, now)?
+    let clash = [f.clone() for f in files if later.contains(f)]
+    if !clash.is_empty() {
+        fail CopyError { message: "Nothing was undone, because these files were changed again since: ${vitals.engines.clip(std.text.join(clash, ", "), 500)}" }
+    }
+    let kept = s.keep(files, "$home/undone", "${a.id}-${now[0..now.floor_char_boundary(12)]}") catch {
+        CopyError { message } => fail CopyError { message: "Nothing was undone, because the files could not be copied to a safe place first: $message" }
+    }
+    let patch = "${s.store}/undo.patch"
+    let _ = s.git(["diff-tree", "-r", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--output=$patch", after.clone(), before.clone()]) catch {
+        CopyError { message } => fail CopyError { message: "Nothing was undone, because an earlier version could not be read: $message" }
+    }
+    let applied = try s.git(["apply", "--whitespace=nowarn", patch.clone()])
+    let _ = try std.sys.Fs.remove(patch)
+    if applied is .Err(e) {
+        fail CopyError { message: "Not everything could be put back: ${e.message}${if kept.is_empty() { "" } else { ". The files as they were are in $kept" }}" }
+    }
+    // Git knows only 644 and 755. A private file must not become readable for others.
+    let modes = (std.sys.Fs.read_text("${s.store}/modes-$before") ?? "").split("\0")
+    for i in 0..modes.len() / 2 {
+        if !files.contains(modes[i * 2 + 1]) { continue }
+        set_mode("${s.root}/${modes[i * 2 + 1]}", modes[i * 2]) catch { _ => fail CopyError { message: "The files are back, but the permissions of ${modes[i * 2 + 1]} could not be" } }
+    }
+    kept
+}
+
+/// How long a copy made by an undo is kept.
+const KEPT_NS: i64 = 30 * 86_400_000_000_000
+
+/// Copies `files` to a new folder in `undone`, with their permissions, and returns it. It is not deleted with the agent:
+/// something the agent moved here from a place Git ignores may exist nowhere else. It may hold secrets too.
+/// Not with `tar`: on a Mac it leaves out files called `._x` without a word, and gives up on very long names.
+priv fn Saves.keep(s: Saves, files: Vec<str>, undone: str, name: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let folder = ""
+    for f in files {
+        let info = std.sys.Fs.lstat("${s.root}/$f") catch {
+            e => {
+                if e.kind is .NotFound || e.kind is .NotDir { continue }
+                fail uncopied(f, e)
+            }
+        }
+        // It took the place of a file. What it holds is on the list itself, or is not touched.
+        if info.kind is .Dir { continue }
+        if folder.is_empty() { folder = new_folder(undone, name)? }
+        let to = "$folder/$f"
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent_view(to) ?? folder)?
+            if info.kind is .Symlink { std.sys.Fs.symlink(std.sys.Fs.read_link("${s.root}/$f")?, to)? } else { let _ = std.sys.Fs.copy_file("${s.root}/$f", to)? }
+        } catch { e => fail uncopied(f, e) }
+    }
+    if !folder.is_empty() { drop_old_copies(undone, folder) }
+    folder
+}
+
+priv fn uncopied(file: str, e: std.sys.IoError) -> CopyError { CopyError { message: "${vitals.engines.clip(file, 300)} (${e.kind})" } }
+
+/// A new private folder in `undone`. Always a new one, so its time says when it was made.
+priv fn new_folder(undone: str, name: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let _ = private_dir(undone)?
+    let folder = "$undone/$name"
+    let n: u64 = 1
+    while !private_dir(folder)? {
+        n += 1
+        folder = "$undone/$name-$n"
+    }
+    folder
+}
+
+/// Deletes the copies made more than 30 days before `newest`. They may be the last trace of somebody's files, so
+/// anything that is not surely one of ours stays: a link, a file, a folder the person made or renamed.
+priv fn drop_old_copies(undone: str, newest: str) needs { std.sys.Fs } {
+    // Just made, so its time is now, by the clock of the same disk.
+    let made = std.sys.Fs.lstat(newest) ?? return
+    let here = std.sys.Fs.lstat(undone) ?? return
+    if !(here.kind is .Dir) { return }
+    for entry in std.sys.Fs.list(undone) ?? [] {
+        let path = "$undone/${entry.name}"
+        if path == newest || !is_undo_copy(entry.name) { continue }
+        let info = std.sys.Fs.lstat(path) ?? continue
+        if info.kind is .Dir && info.modified.ns < made.modified.ns - KEPT_NS { std.sys.Fs.remove_tree(path) ?? () }
+    }
+}
+
+/// Whether `Saves.keep` gives exactly such names: an agent's id, 12 digits of a save point, and a number from 2 when that
+/// was taken. The first ones also had a line break and `... 28 more bytes` at the end.
+priv fn is_undo_copy(name: str) -> bool {
+    let ours = if name.ends_with(" more bytes") { name.split("\n... ")[0].clone() } else { name.clone() }
+    let parts = ours.split("-")
+    if parts.len() < 2 || parts.len() > 3 || !parts[0].starts_with("a") || !is_hex12(parts[0][1..parts[0].len()]) || !is_hex12(parts[1]) { return false }
+    if parts.len() == 2 { return true }
+    let n = std.num.parse_u64(parts[2]) ?? 0
+    n >= 2 && "$n" == parts[2]
+}
+
+/// 12 digits as `random_hex` and Git write them.
+priv fn is_hex12(text: str) -> bool {
+    for c in text.chars() { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false } }
+    text.len() == 12
+}
