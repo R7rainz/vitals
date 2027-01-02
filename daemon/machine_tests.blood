@@ -33,7 +33,8 @@ test "one look at the processes serves all runners that are due, and a failed on
         // However late somebody asks who was due by then. Who was due after it began needs a new one.
         assert Monitor.processes(9_950, 10_400) is .Here { rows } && !rows.is_empty()
         assert Monitor.processes(10_001, 10_400) is .Take && Monitor.processes(10_001, 10_500) is .Comes
-        assert Monitor.processes(10_001, 10_400 + TAKING_MS) is .Take
+        // Nor does anybody wait for one that began too early.
+        assert Monitor.processes(10_450, 10_500) is .Take && Monitor.processes(10_450, 10_500 + TAKING_MS) is .Take
         // The clock was set back.
         Monitor.listed(20_000, [])
         assert Monitor.processes(5_000, 5_000) is .Take
