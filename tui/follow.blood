@@ -36,13 +36,17 @@ fn App.came_back(mut a: App) { if !a.follow.was.is_empty() { a.follow = Follow {
 /// Whether this window goes on as the new version soon, so nobody has to be told to do it.
 fn App.is_following(a: App) -> bool { a.follow.since > 0 }
 
+/// Whether something is open over the chat or in place of the box, which a window that closes would take along.
+fn App.has_open(a: App) -> bool {
+    a.form is .Some(_) || a.picker is .Some(_) || a.confirm is .Some(_) || a.typing is .Some(_) || a.accounts is .Some(_) || a.page is .Some(_) || a.has_layer()
+}
+
 /// Whether nothing would be lost now: what is typed lies on the disk, nothing is on its way, and nothing is open that would be gone.
 fn App.can_change(a: App) -> bool {
     let is_sent = a.outbox.is_empty() && a.wishes.is_empty() && a.to_terminal is .None && a.updating.installs.is_empty() && a.updating.waits.is_empty()
     let is_saved = a.unsaved.is_empty() && !a.save_failed && !(a.fresh && a.setup != Fresh {})
-    let is_plain = a.form is .None && a.picker is .None && a.confirm is .None && a.typing is .None && a.accounts is .None && a.page is .None && !a.has_layer()
     let is_chat = !a.overview && !a.split && !a.is_lit() && a.selected is .None && a.press is .None && a.abroad.hunt is .None && a.reader.here() is .None
-    a.link is .Online && !a.opening && !a.beside.busy && is_sent && is_saved && is_plain && is_chat && vitals.core.has_passed(a.typed_at, a.now, STILL_FOR)
+    a.link is .Online && !a.opening && !a.beside.busy && is_sent && is_saved && !a.has_open() && is_chat && vitals.core.has_passed(a.typed_at, a.now, STILL_FOR)
 }
 
 /// Runs before every frame.
