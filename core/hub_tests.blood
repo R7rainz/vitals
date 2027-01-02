@@ -144,6 +144,25 @@ test "a parent does not hear from a helper that was cut off until it went on and
     }
 }
 
+test "after a kill a lead hears again of what was not on record for it yet" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            Hub.add(Agent { id: "h1", name: "One", dir: "/", parent: "lead" })?
+            let _ = Hub.record(Event { kind: "user", agent: "h1", why: "lead" })?
+            let _ = Hub.record(Event { kind: "done", agent: "h1" })?
+            let ready = Hub.collect("lead")?
+            assert ready.len() == 1 && Hub.collect("lead")?.is_empty()
+            // What a start after a kill finds.
+            let bad: Vec<str> = []
+            assert load_agents(tmp.path(), mut bad)?[0].owes()
+            Hub.told(ready)
+            assert !load_agents(tmp.path(), mut bad)?[0].owes() && bad.is_empty()
+        }
+    }
+}
+
 test "a turn that ends while nothing can be saved still ends, and its number stays free" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

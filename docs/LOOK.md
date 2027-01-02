@@ -52,7 +52,7 @@ the dots for it the heartbeat is drawn with lines.
 
 All of it is in `tui/edges.blood`, in the ink `Rule`, with round corners.
 
-- **One line** goes down between the list and the chat, one across under the head of the chat, and one over the numbers at the foot of the list.
+- **One line** goes down between the list and the chat, and between chats side by side, one across under the head of the chat, and one over the numbers at the foot of the list.
 - **The message box** has an edge all around: in the accent while the person writes in it, and in the colour of a question while the agent asks. Its
   lower edge is the heartbeat.
 - **What opens** (commands, keys, pickers, forms, questions) has an edge with its title in it (`App.window`). A question has the colour of one.

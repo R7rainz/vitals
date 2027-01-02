@@ -2114,6 +2114,24 @@ exec {shutil.which('git')} "$@"
             else:
                 self.assertEqual(self.wait(chat, "idle")["phase"], "")
 
+    def test_a_helper_whose_start_takes_long_does_not_wait_for_a_slot(self):
+        repo, _ = self.project()
+        lead = self.wait(self.new("step"), "idle")["id"]
+        with open(f"{self.home}/system/git", "w") as f:  # a busy computer: the very first look at the project takes 4 seconds
+            f.write(f"""#!/bin/sh
+case " $* " in *" --show-toplevel "*) if mv {self.home}/slow {self.home}/looking; then sleep 4; fi 2>/dev/null;; esac
+exec {shutil.which('git')} "$@"
+""")
+        os.chmod(f"{self.home}/system/git", 0o755)
+        open(f"{self.home}/slow", "w").close()
+        id = self.helper(lead, "step", dir=repo)
+        self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/looking"), seconds=20))
+        a = self.agent(id)
+        self.assertEqual((a["state"], a["phase"], a["doing"]), ("queued", "prepares", "Starting"))
+        ok, said = self.tool(lead, "list_agents", {})
+        self.assertIn(f"{id} step: working, Starting", said)
+        self.wait(id, "idle")
+
     def test_a_ctrl_c_for_a_message_between_the_answer_and_the_check_is_not_lost(self):
         repo, _ = self.project()
         self.saves_slowly()  # the one save after the answer

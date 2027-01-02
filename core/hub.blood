@@ -29,6 +29,8 @@ pub shareable service Hub {
     fn take_ready(parent: str) -> Vec<(Agent, str)>;
     /// The parent knows how the newest turn of this helper ends, so `collect` does not repeat it.
     fn heard(id: str);
+    /// What `collect` returned, or was due before a restart, is on record for the parent, so it need not come again.
+    fn told(helpers: Vec<Agent>);
     /// Could not be told what `collect` returned, so it comes again.
     fn not_told(helpers: Vec<Agent>);
     /// Asks a running turn to stop. The runner's reader notices within a moment.
@@ -135,10 +137,8 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
         std.sync.Shared.with_mutex(state, { mut s =>
             let ready = due_for(parent, s.agents.values())
             for a in ready {
-                let told = Agent { reported: a.turns, unheard: [], ..a.clone() }
-                // With a full disk the parent may hear it again after a restart. That is better than never.
-                save_agent(home, told) ?? ()
-                s.agents.insert(a.id.clone(), told)
+                // Only here. `told` writes it down, so a crash in between loses nothing.
+                s.agents.insert(a.id.clone(), Agent { reported: a.turns, unheard: [], ..a.clone() })
             }
             ready
         })
@@ -165,6 +165,22 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
             a.reported = a.turns
             s.agents.insert(id.clone(), a.clone())
             save_agent(home, a) ?? ()
+        })
+    }
+
+    fn told(helpers: Vec<Agent>) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            // With a full disk the parent may hear it again after a restart. That is better than never.
+            for h in helpers {
+                let a = s.agents.get_cloned(h.id) ?? continue
+                // Nothing came since, so all that it owed is told.
+                if a.last_seq == h.last_seq {
+                    a.reported = a.turns
+                    a.unheard = []
+                    s.agents.insert(a.id.clone(), a.clone())
+                }
+                save_agent(home, a) ?? ()
+            }
         })
     }
 
