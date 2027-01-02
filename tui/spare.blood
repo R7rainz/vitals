@@ -78,7 +78,14 @@ fn Reader.not_filled(mut r: Reader, call: Call, now: u64) -> bool {
 
 priv fn Story.fill_step(mut s: Story, e: vitals.core.Event) {
     if !(e.kind is "tool" | "result") { return }
-    let at = s.items.find_index({ i => i.spared && (if e.kind == "tool" { i.seq == e.seq } else { i.call == e.call }) }) ?? return
+    // The newest step before the result: some models give their calls the same names in every turn.
+    let at = loop (i: u64 = s.items.len()) {
+        if i == 0 { return }
+        let x = s.items[i - 1]
+        if x.kind is .Step && (if e.kind == "tool" { x.seq == e.seq } else { x.seq < e.seq && x.call == e.call }) { break i - 1 }
+        continue(i - 1)
+    }
+    if !s.items[at].spared { return }
     if e.kind == "tool" {
         let w = work_of(e.tool, e.detail, s.dir)
         s.items[at].input = if w.diff.is_empty() { clean(e.detail, true) } else { "" }

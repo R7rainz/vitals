@@ -90,3 +90,25 @@ test "texts that do not come are asked for again, but not at once, and a search 
     app.fit(90, 24, app.now + FILL_AGAIN_MS)
     assert app.calls.len() == 1
 }
+
+test "each text goes back to its own step, also when calls have the same name in every turn" {
+    let events = [vitals.core.Event { call: if e.call.is_empty() { "" } else { "call_0" }, ..e.clone() } for e in long_ago(5)]
+    let app = reads(events)
+    let fresh = Story.new("a", 0)
+    let _ = fresh.fill(events)
+    app.reader.story.toggle(app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0)
+    app.fit(90, 24, 10_000)
+    gives(mut app, events, 2000)
+    assert texts(app) == ["${i.input}|${i.diff}|${i.output}" for i in fresh.items if i.kind is .Step]
+}
+
+test "an answer that cannot be read loses no text" {
+    let app = reads(long_ago(5))
+    app.reader.story.toggle(app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0)
+    app.fit(90, 24, 10_000)
+    let call = app.calls.pop() ?? Call.Settings
+    let _ = app.on_msg(.Answer { call, text: "[{" })
+    assert app.reader.story.items.any({ i => i.spared })
+    app.fit(90, 24, app.now + FILL_AGAIN_MS)
+    assert app.calls.len() == 1
+}
