@@ -295,3 +295,19 @@ test "a new file in a folder that had only ignored files is part of the change" 
         assert said(try changed_files(home, a, before, after)) == "A\tlogs/notes"
     }
 }
+
+test "an ignored folder that becomes a file, or the other way round, does not end the save points" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "printf 'built\ntool\n' > .gitignore; mkdir built; echo secret > built/x; echo secret > tool")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "rm -r built tool; echo 1 > built; mkdir tool; echo 1 > tool/x; echo two > work")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "M\twork"
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat work built tool/x")? == "one\n1\n1"
+    }
+}

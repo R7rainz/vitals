@@ -134,7 +134,8 @@ priv fn Saves.set_newest(s: Saves, commit: str, tree: str) needs { std.sys.Fs, s
 /// What `git add` is to look at: everything but the files in `left_out` and other repositories.
 priv fn Saves.parts_to_save(s: Saves, left_out: str, found: Found) -> str needs { std.sys.Fs } {
     let ignored: Set<str> = Set.new()
-    for path in found.ignored.split("\0") { if !path.is_empty() { let _ = ignored.insert(path.clone()) } }
+    // Without the `/` of a folder: what was one at the start can be a file by now, or the other way round, and Git takes both for the same.
+    for path in found.ignored.split("\0") { if !path.is_empty() { let _ = ignored.insert(std.text.strip_suffix(path, "/") ?? path.clone()) } }
     let specs = "."
     for path in s.reachable("$left_out${found.nested}") {
         // Git takes care of what is still ignored, and refuses to hear about it.
@@ -143,11 +144,11 @@ priv fn Saves.parts_to_save(s: Saves, left_out: str, found: Found) -> str needs 
     specs
 }
 
-/// Whether `path` or a folder around it is one of `names`.
+/// Whether `path` or a folder around it is one of `names`, which have no `/` at the end.
 priv fn is_within(path: str, names: Set<str>) -> bool {
     let at: u64 = 0
     while (try path.find_from("/", at)) is .Ok(i) {
-        if names.contains(path[0..i + 1]) { return true }
+        if names.contains(path[0..i]) { return true }
         at = i + 1
     }
     names.contains(path)
