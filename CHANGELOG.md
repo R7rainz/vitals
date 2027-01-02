@@ -2,6 +2,12 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
+## Unreleased
+
+### Changed
+
+- Open windows need much less of the processor: while an agent works, while another chat works, and when a chat is long. A window that stays open for days also takes less memory. What old, folded steps printed is read from the disk again when you open or search them, which can take a moment in a long chat.
+
 ## 0.1.2 (2027-01-01)
 
 Long conversations made short, your MCP servers, and your files and commands right in a message.

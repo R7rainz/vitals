@@ -6,9 +6,9 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
 ## Rules
 
 1. **Speed first.** Everything is text cells, worked out from what is in memory. One small sign moves, see [What goes on now](#what-goes-on-now), and
-   nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. A long
-   item is laid out once and its rows are kept while it is in sight (`tui/kept.blood`), so whoever changes an item must call
-   `Story.touch`.
+   nothing else has a timer. No reading of a history to draw a list. A key shows in under 5 ms, and an idle app uses no processor time. What costs more does not go in. Every
+   item in sight is laid out once and its rows are kept (`tui/kept.blood`), so whoever changes an item must call
+   `Story.touch`. What folded steps far above printed is only on disk until somebody opens or searches them (`tui/spare.blood`).
 2. **The terminal, words, space, and thin lines.** A thin line parts what does not belong together, see [Lines](#lines). None is double or thick, and there
    are no bands or tags in capitals. Nothing has a ground of its own but what is chosen or
    selected. Everywhere else the terminal shows, with its colour, its picture or what shines through it. Rank comes from three steps, white and
@@ -150,6 +150,7 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
 - **A picture comes when the point moves on by one dot** (`App.frame_ms`), and only while a heart beats in sight (`App.is_moving`): every 72 ms for a wide one, every
   144 ms where only small ones are. When another window or pane has the keys, which many terminals tell, a wide one has half of them too: it is often still in sight there, and a sign that stands still looks as if the agent hangs. At rest nothing is drawn, but for one blank a second in Rex (`App.sign_of_life`), which can miss to show a pane where nothing changes. `vitals.motion = false` keeps it still.
 - **The same sign stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
+- **The one of the open chat moves alone** while nothing else changes: only its cells go to the terminal (`tui/heart.blood`). With a list, a menu or the team in sight a whole picture is drawn.
 - Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where all
   of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
 - **Nobody ends helpers without knowing it.** While some work, it says so all the time: `Ctrl+C stops it and 5 helpers`. What happens is cut for that, down to eight

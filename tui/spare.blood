@@ -1,0 +1,92 @@
+/// What finished steps were given and printed is most of a chat, and hardly anybody opens the steps of a turn once it folds. A window is open for
+/// days, so it lets go of those texts, and loads them from the history when the person opens such a turn or searches. The steps themselves stay, so
+/// nothing on the screen moves, and every count and place stays as it is.
+namespace vitals.tui
+
+/// The newest items keep all they have.
+const WHOLE: u64 = 100
+/// Letters of a step that are worth it.
+const WORTH: u64 = 200
+/// The wait before texts that did not come are asked for again.
+const FILL_AGAIN_MS: u64 = 1000
+
+/// The texts that are on their way: the call that brings them, the first event that is needed, and whether a search waits for them. `failed` is when
+/// they did not come.
+pub struct Filling { pub call: Call, pub from: u64, pub seeks: bool = false, pub failed: u64 = 0 }
+
+/// Only one that is folded away with its turn and went well: why one failed stands in its row.
+priv fn Item.can_spare(i: Item) -> bool { i.kind is .Step && i.shut && !i.open && !i.spared && i.state is .Ok && !i.call.is_empty() && i.output.len() + i.input.len() + i.diff.len() > WORTH }
+
+/// Lets go of texts far above. Not while somebody searches in them.
+fn Reader.spare(mut r: Reader) {
+    if !r.search.is_empty() || r.filling is .Some(_) { return }
+    for i in 0..std.u64.saturating_sub(r.story.items.len(), WHOLE) {
+        if !r.story.items[i].can_spare() { continue }
+        r.story.items[i].spared = true
+        r.story.items[i].output = ""
+        r.story.items[i].input = ""
+        r.story.items[i].diff = ""
+        r.story.items[i].tints = []
+    }
+}
+
+/// The first event whose texts are needed: for a step that is open to be seen, or for a search any of them.
+priv fn Reader.needs(r: Reader, all: bool) -> Option<u64> { if r.story.items.find({ i => i.spared && (all || !i.shut) }) is .Some(i) { .Some(i.seq) } else { .None } }
+
+/// Asks for the texts that are needed and not there. Runs before every picture.
+fn App.fill_steps(mut a: App) {
+    if !(a.link is .Online) { return }
+    a.reader.fill(a.now, false, mut a.calls)
+    for r in mut a.columns { r.fill(a.now, false, mut a.calls) }
+}
+
+/// Returns whether texts are on their way. A search needs more of them than what is open.
+fn Reader.fill(mut r: Reader, now: u64, seeks: bool, mut calls: Vec<Call>) -> bool {
+    if r.filling is .Some(f) && (f.seeks || !seeks) && (f.failed == 0 || !vitals.core.has_passed(f.failed, now, FILL_AGAIN_MS)) { return f.failed == 0 }
+    let from = r.needs(seeks) ?? return false
+    let call = Call.Part { id: r.story.id.clone(), before: r.story.last + 1, limit: r.story.last + 1 - from }
+    r.filling = .Some(Filling { call: call.clone(), from, seeks })
+    calls.push(call)
+    true
+}
+
+/// The answer to such a call. The daemon gives so many events at once and no more, so there may be another part before it. Returns whether all
+/// of it came and a search can go on.
+fn Reader.filled(mut r: Reader, events: Vec<vitals.core.Event>, mut calls: Vec<Call>) -> bool {
+    let f = (r.filling ?? return false).clone()
+    for e in events { r.story.fill_step(e) }
+    let first: u64 = if events.get_view(0) is .Some(e) { e.seq } else { 0 }
+    if first > f.from {
+        let call = Call.Part { id: r.story.id.clone(), before: first, limit: first - f.from }
+        r.filling = .Some(Filling { call: call.clone(), ..f })
+        calls.push(call)
+        return false
+    }
+    r.filling = .None
+    // One whose events are gone would be asked for without end.
+    for i in mut r.story.items { if i.seq >= f.from { i.spared = false } }
+    f.seeks
+}
+
+/// They did not come. Returns whether a search waited, which then has to do with what is there.
+fn Reader.not_filled(mut r: Reader, call: Call, now: u64) -> bool {
+    let f = (r.filling ?? return false).clone()
+    if f.call != call { return false }
+    r.filling = .Some(Filling { seeks: false, failed: now, ..f.clone() })
+    f.seeks
+}
+
+priv fn Story.fill_step(mut s: Story, e: vitals.core.Event) {
+    if !(e.kind is "tool" | "result") { return }
+    let at = s.items.find_index({ i => i.spared && (if e.kind == "tool" { i.seq == e.seq } else { i.call == e.call }) }) ?? return
+    if e.kind == "tool" {
+        let w = work_of(e.tool, e.detail, s.dir)
+        s.items[at].input = if w.diff.is_empty() { clean(e.detail, true) } else { "" }
+        s.items[at].diff = w.diff
+    } else {
+        let (output, tints) = untinted(e.detail)
+        s.items[at].output = output
+        s.items[at].tints = tints
+    }
+    s.touch(at)
+}

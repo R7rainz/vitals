@@ -1,0 +1,92 @@
+namespace vitals.tui
+
+/// What happened in a chat whose first turn ran `steps` commands, one of which failed, and then went on for longer than `WHOLE` items.
+priv fn long_ago(steps: u64) -> Vec<vitals.core.Event> {
+    let all = [ev(1, "user", "First wish")]
+    for n in 0..steps {
+        all.push(call_of(all.len() + 1, "Bash", "c$n", "{\"command\":\"make $n\"}"))
+        all.push(vitals.core.Event { call: "c$n", detail: "${"line of it\n".repeat(40)}needle $n", ..result_of(all.len() + 1, "Bash", n != 1) })
+    }
+    all.push(ev(all.len() + 1, "done", "Finished"))
+    all.push(ev(all.len() + 1, "user", "Second wish"))
+    for n in 0..WHOLE { all.push(ev(all.len() + 1, "say", "Words $n")) }
+    all
+}
+
+priv fn reads(events: Vec<vitals.core.Event>) -> App {
+    let app = ready(90)
+    app.go("a")
+    app.start_reading()
+    has_said(mut app, events)
+    app.fit(90, 24, 10_000)
+    app.calls.clear()
+    app
+}
+
+/// Gives the events a `Part` asks for, as the daemon does, at most `most` at once.
+priv fn gives(mut a: App, events: Vec<vitals.core.Event>, most: u64) {
+    let call = a.calls.pop() ?? return
+    let .Part { before, limit, .. } = call else { return }
+    let those = [e.clone() for e in events if e.seq < before]
+    let n = std.num.min<u64>(limit, most)
+    let _ = a.on_msg(.Answer { call, text: std.json.encode(those[std.u64.saturating_sub(those.len(), n)..].to_vec()) })
+}
+
+priv fn texts(a: App) -> Vec<str> { ["${i.input}|${i.diff}|${i.output}" for i in a.reader.story.items if i.kind is .Step] }
+
+test "a folded turn far above lets go of what its steps printed, and the screen stays as it was" {
+    let events = long_ago(5)
+    let app = reads(events)
+    let steps = [i.clone() for i in app.reader.story.items if i.kind is .Step]
+    assert steps.len() == 5 && [i.spared for i in steps] == [true, false, true, true, true]
+    assert steps[0].output.is_empty() && steps[1].output.contains("needle 1")
+    assert is_right(mut app, 90, 24) && app.calls.is_empty()
+}
+
+test "opening such a turn brings every text back, also in several parts" {
+    for most in [2000u64, 50] {
+        let events = long_ago(5)
+        let app = reads(events)
+        let fresh = Story.new("a", 0)
+        let _ = fresh.fill(events)
+        app.reader.story.toggle(app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0)
+        app.fit(90, 24, 10_000)
+        let asked: u64 = 0
+        while !app.calls.is_empty() && asked < 20 {
+            asked += 1
+            gives(mut app, events, most)
+            app.fit(90, 24, 10_000)
+        }
+        assert app.reader.filling is .None && asked == if most == 50 { 3 } else { 1 }
+        assert texts(app) == ["${i.input}|${i.diff}|${i.output}" for i in fresh.items if i.kind is .Step]
+        assert is_right(mut app, 90, 24)
+    }
+}
+
+test "a search waits for the texts and finds what stands in them" {
+    let events = long_ago(5)
+    let app = reads(events)
+    app.start_typing()
+    press(mut app, "needle 3")
+    key(mut app, terminal.KEY_ENTER)
+    assert app.reader.hit is .None && app.calls.len() == 1 && !picture(mut app, 90, false).contains("Not found")
+    gives(mut app, events, 2000)
+    let hit = app.reader.hit ?? 0
+    assert app.reader.story.items.any({ i => i.seq == hit && i.output.contains("needle 3") && !i.shut })
+}
+
+test "texts that do not come are asked for again, but not at once, and a search goes on without them" {
+    let app = reads(long_ago(5))
+    app.start_typing()
+    press(mut app, "Words 7")
+    key(mut app, terminal.KEY_ENTER)
+    let call = app.calls.pop() ?? Call.Settings
+    let _ = app.on_msg(.Refused { call, why: "No answer" })
+    assert app.reader.hit is .Some(_)
+    app.reader.story.toggle(app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0)
+    app.calls.clear()
+    app.fit(90, 24, app.now + 1)
+    assert app.calls.is_empty()
+    app.fit(90, 24, app.now + FILL_AGAIN_MS)
+    assert app.calls.len() == 1
+}

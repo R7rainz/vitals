@@ -276,6 +276,7 @@ fn App.follow(mut a: App, data: str) -> bool {
     let back = a.focus
     a.turn_to(i)
     let taken = a.reader.story.take(e)
+    if taken is .Added && e.is_saved() { a.reader.spare() }
     if taken is .Added && a.reader.is_heavy() { a.reader = Reader.open(e.agent, a.reader.story.last) }
     if taken is .Missing || !a.reader.story.loaded { a.load() }
     a.turn_to(back)
@@ -302,6 +303,10 @@ fn App.loaded(mut a: App, call: Call, id: str, text: str) {
 }
 
 priv fn App.take_events(mut a: App, call: Call, id: str, text: str) {
+    if a.reader.filling is .Some(f) && f.call == call {
+        let events = std.json.decode<Vec<vitals.core.Event>>(text) ?? []
+        if a.reader.filled(events, mut a.calls) { a.first_hit() }
+    }
     if a.reader.waiting != .Some(call.clone()) { return }
     a.reader.waiting = .None
     a.reader.unheard = 0
@@ -316,6 +321,7 @@ priv fn App.take_events(mut a: App, call: Call, id: str, text: str) {
     }
     if again { a.load() }
     a.hunt_on()
+    a.reader.spare()
 }
 
 /// How often in a row events are asked for before the person hears that they do not come.
@@ -342,6 +348,7 @@ fn App.not_loaded(mut a: App, call: Call, id: str) -> bool {
     a.turn_to(i)
     let waited = a.reader.waiting == .Some(call.clone())
     if waited { a.reader.waiting = .None }
+    if a.reader.not_filled(call, a.now) { a.first_hit() }
     a.turn_to(back)
     waited
 }
