@@ -38,9 +38,12 @@ fn App.look_abroad(mut a: App) {
     a.calls.push(.Elsewhere { from: 0 })
 }
 
-/// Whether somebody still waits for more of them.
-priv fn App.needs_more(a: App) -> bool {
-    !(a.abroad.hunt is .None) || a.picker is .Some(p) && p.seek is .Agents || a.is_welcome() && a.other_here() is .None
+/// How many files the first page looks through for one of this folder. Somebody can have thousands, and the list finds them all.
+const NEWEST: u64 = 100
+
+/// Whether somebody still waits for more of them, after that many files.
+priv fn App.needs_more(a: App, seen: u64) -> bool {
+    !(a.abroad.hunt is .None) || a.picker is .Some(p) && p.seek is .Agents || seen < NEWEST && a.is_welcome() && a.other_here() is .None
 }
 
 /// The newest of this folder.
@@ -67,7 +70,7 @@ fn App.others_came(mut a: App, text: str) {
         a.abroad.titles.insert(c.title.clone(), (a.abroad.titles.get_cloned(c.title) ?? 0) + 1)
     }
     a.abroad.whole = page.next == 0
-    a.abroad.loads = page.next > 0 && a.needs_more()
+    a.abroad.loads = page.next > 0 && a.needs_more(page.next)
     if a.abroad.loads { a.calls.push(.Elsewhere { from: page.next }) }
     a.show_others()
 }

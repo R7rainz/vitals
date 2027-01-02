@@ -19,7 +19,7 @@ pub struct Seen {
 }
 
 /// A line of the process table.
-struct Row { pid: u64, parent: u64, group: u64, start: str }
+pub struct Row { pid: u64, parent: u64, group: u64, start: str }
 
 /// Asks `root` and everything it started to end, then kills what is left. The caller still reaps `root`, which is 0 when it
 /// is long gone. `seen` is what `look` found while it ran: what has lost its parent since can only be found by that.
@@ -59,9 +59,8 @@ fn parts_of(rows: Vec<Row>, root: u64) -> (Vec<Seen>, Vec<u64>) {
 /// shortcut: another process that gets its number in the same moment counts too. Compare the start when that ever happens.
 pub fn still_runs(s: Seen) -> bool needs { std.sys.Process } { !((try std.sys.Process.kill(s.pid, 0)) is .Err(e) && e.code == std.os.ESRCH) }
 
-/// `root` and everything it has started so far. `seen` is the answer of the last look.
-pub fn look(root: u64, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Process } {
-    let rows = process_table()
+/// `root` and everything it has started so far, as `rows` from `process_table` show it. `seen` is the answer of the last look.
+pub fn look(rows: Vec<Row>, root: u64, seen: Vec<Seen>) -> Vec<Seen> needs { std.sys.Process } {
     if rows.is_empty() { return seen.clone() }
     let roots = roots_of(rows, root, seen)
     let groups = group_of(root)
@@ -118,8 +117,8 @@ priv fn running(all: Vec<u64>) -> Vec<u64> needs { std.sys.Process } {
     there.filter { pid => rows.any({ w => w.len() == 2 && w[0] == "$pid" && !w[1].starts_with("Z") }) }
 }
 
-/// Empty when `ps` cannot be asked.
-priv fn process_table() -> Vec<Row> needs { std.sys.Process } {
+/// Empty when `ps` cannot be asked. One takes about 10 ms of work, mostly for the processes of others.
+pub fn process_table() -> Vec<Row> needs { std.sys.Process } {
     // The start is compared as text, also after a restart from a terminal with another language or time zone.
     let cmd = std.sys.command("env")
     cmd.args = ["LC_ALL=C", "TZ=UTC", "ps", "-axo", "pid=,ppid=,pgid=,lstart="]
