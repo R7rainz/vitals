@@ -4,6 +4,8 @@ namespace vitals.tui
 
 /// Presses on the same cell within this time count together: a word, then a paragraph.
 const TWICE_MS: u64 = 400
+/// Between two steps of a text that moves because the mouse is behind its edge.
+const PULL_MS: u64 = 50
 /// The word at the right end of a code block that copies it.
 const COPY: str = "copy "
 
@@ -206,7 +208,7 @@ fn App.mouse_drag(mut a: App, col: u64, row: u64) -> bool {
     a.drag_col = col
     a.drag_row = row
     a.extend(p.spot)
-    if a.pull != 0 && !a.beating { a.beat = true }
+    if a.pull != 0 && !a.beating { a.beat = PULL_MS }
     true
 }
 
@@ -217,19 +219,24 @@ priv fn App.extend(mut a: App, start: Spot) {
     a.select(from, to)
 }
 
-/// Goes on while the mouse rests behind the edge.
-fn App.on_beat(mut a: App) {
+/// Goes on while the mouse rests behind the edge. Returns whether another picture is wanted.
+fn App.on_beat(mut a: App) -> bool {
     a.beating = false
     // The terminal did not say its colours in time.
     if a.answers < ANSWERS {
         a.answers = ANSWERS
         let _ = a.put_on()
+        return true
     }
-    let .Some(p) = a.press else { return }
-    if !p.held || a.pull == 0 { return }
-    let start = p.spot
-    a.extend(start)
-    a.beat = true
+    if a.press is .Some(p) && p.held && a.pull != 0 {
+        let start = p.spot
+        a.extend(start)
+        a.beat = PULL_MS
+        return true
+    }
+    if !a.is_drawn() { return true }
+    a.beat = a.frame_ms()
+    false
 }
 
 /// The button is up again: copies what is selected, or was a click.

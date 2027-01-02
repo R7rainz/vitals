@@ -4,8 +4,6 @@ namespace vitals.tui
 
 /// Redraw at least this often, because the times on the screen move.
 const TICK_MS: u64 = 1000
-/// Between two steps of a text that moves because the mouse is behind its edge.
-const BEAT_MS: i64 = 50
 /// The longest that the first picture waits for the terminal to say its colours. One on this computer needs a few milliseconds.
 const ANSWER_MS: i64 = 100
 /// Asks for the colour of its text, and then for what every terminal answers. The terminal package asks for the one of its ground.
@@ -113,6 +111,7 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     tell_terminal(a.picture_codes())
                     a.colour_caret(v.color_depth())
                     if a.answers >= ANSWERS { a.draw(mut v) }
+                    a.drawn_at = a.now
                     if !a.beating && a.is_moving() { a.beating = beats.try_send(a.frame_ms().to_i64()) is .Ok(_) }
                     a.tell_where()
                     // A new size can open a timeline.
@@ -197,9 +196,9 @@ priv fn learn_zone(mut a: App) needs { std.sys.Clock } {
 }
 
 priv fn ask_beat(mut a: App, beats: std.sync.Channel<i64>) {
-    if !a.beat { return }
-    a.beat = false
-    a.beating = beats.try_send(BEAT_MS) is .Ok(_)
+    if a.beat == 0 { return }
+    a.beating = beats.try_send(a.beat.to_i64()) is .Ok(_)
+    a.beat = 0
 }
 
 /// Says when a moment has passed, each time somebody asks.

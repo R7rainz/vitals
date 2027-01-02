@@ -61,7 +61,7 @@ test "the heartbeat stands still, and keeps its form, for who wants less movemen
         app.now = 10_000
         let first = rolled(app, WAVE)
         app.now += 400
-        assert (first != rolled(app, WAVE)) == motion && app.frame_ms() == (if away { 140 } else { 70 }) && first != std.text.repeat("⠤", WAVE)
+        assert (first != rolled(app, WAVE)) == motion && first != std.text.repeat("⠤", WAVE)
     }
 }
 
@@ -115,4 +115,31 @@ test "while Vitals starts the sign moves, and it stops once that takes too long"
     assert app.is_moving() && app.trouble().starts_with("Starting Vitals")
     app.fit(60, 24, app.link_since + START_MS + 1)
     assert !app.is_moving() && app.trouble().contains("does not start")
+}
+
+test "a picture comes exactly when the point moves on, in small hearts half as often, and none that shows the same" {
+    for (width, wide, away, dots) in [(120u64, WAVE, false, 1u64), (120, WAVE, true, 2), (120, SIGN, false, 1), (120, SIGN, true, 1)] {
+        let app = ready(width)
+        // Only the chat that is open has the wide one.
+        app.go(if wide == WAVE { "a" } else { "b" })
+        has_said(mut app, [vitals.core.Event { seq: 1, agent: app.cursor.clone(), kind: "user", text: "Fix the price" }])
+        if wide == SIGN { app.list_open = true }
+        app.away = away
+        app.fit(width, 24, 10_000)
+        assert app.heart() == wide
+        for _ in 0..40 {
+            app.drawn_at = app.now
+            let (was, next) = (wave("runs", app.now, wide, true, false), app.frame_ms())
+            app.now += next - 1
+            if dots == 1 {
+                assert wave("runs", app.now, wide, true, false) == was && app.is_drawn()
+                // A beat that comes while the last picture still holds draws nothing, and the next one is on its way.
+                app.beat = 0
+                assert app.on_msg(.Beat) is .None && app.beat == 1
+            }
+            app.now += 1
+            assert wave("runs", app.now, wide, true, false) != was && !app.is_drawn() && app.on_msg(.Beat) is .Redraw
+        }
+        assert app.now - 10_000 > 40 * ROLL_MS * dots / (2 * wide) - ROLL_MS / wide
+    }
 }

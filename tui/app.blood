@@ -119,9 +119,11 @@ pub struct App {
     pub drag_col: u64 = 0
     pub drag_row: u64 = 0
     pub pull: i64 = 0
-    /// Whether a `Beat` is wanted, and whether one is on its way.
-    pub beat: bool = false
+    /// In how many milliseconds a `Beat` is wanted, 0 for none, and whether one is on its way.
+    pub beat: u64 = 0
     pub beating: bool = false
+    /// When the last picture was drawn.
+    pub drawn_at: u64 = 0
     /// The person is in another window, as far as the terminal says so.
     pub away: bool = false
     /// The name of this window for the daemon, and what it told about itself last. See front.blood.
@@ -334,10 +336,7 @@ pub fn App.on_msg(mut a: App, msg: Msg) -> tui.Action {
             a.unsure(call, why)
             .Redraw
         }
-        .Beat => {
-            a.on_beat()
-            .Redraw
-        }
+        .Beat => if a.on_beat() { .Redraw } else { .None }
         .Click { on } => {
             let act = a.on_click(on)
             if a.leaving { .Quit } else { act }
@@ -515,7 +514,7 @@ priv fn App.lose(mut a: App, foreign: bool) -> bool {
     true
 }
 
-/// Takes the newest record of one agent. Older ones than we have are skipped.
+/// Takes the newest record of one agent. Older ones than we have are skipped. `false` when that changes no list and needs no picture now.
 fn App.update(mut a: App, data: str) -> bool {
     let new = std.json.decode<vitals.core.Agent>(data) ?? return false
     a.put(new)
@@ -526,8 +525,11 @@ fn App.put(mut a: App, new: vitals.core.Agent) -> bool {
     if a.closed_at(new.id) is .Some(i) { let _ = try a.closed.swap_remove(i) }
     if a.find(new.id) is .Some(i) {
         if new.last_seq < a.agents[i].last_seq { return false }
+        // One that rests has its place in the list by when it last changed.
+        let matters = !new.is_busy() || a.needs_picture(a.agents[i], new)
         a.agents[i] = new.clone()
         if new.state == "stopped" && a.note == "${a.name_of(new.id)} is being stopped" { a.note = "" }
+        return matters
     } else {
         a.agents.push(new.clone())
     }
