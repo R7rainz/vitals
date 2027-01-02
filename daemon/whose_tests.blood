@@ -241,3 +241,27 @@ test "a command from elsewhere counts when it can reach the project" {
         assert !asks_beside(tmp, tmp, [("Read", "{\"file_path\":\"$tmp/shop/work\"}")])?
     }
 }
+
+test "a file whose name the disk spells in another way than Git belongs to the agent that wrote it" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let (a, b) = two_in(tmp.path())?
+        provide { At(NOON), http.SseHub.Memory(http.SseHubConfig {}) } {
+            provide { vitals.core.Hub.Live(home, []), Queue.Live, Notices.Live } {
+                vitals.core.Hub.add(a)?
+                vitals.core.Hub.add(b)?
+                let _ = saves_sh(a.dir, "echo one > \"$$(printf 'u\\314\\210.txt')\"; echo one > README; ln README twin")?
+                let before = said(try save_files(home, a, true))
+                let _ = saves_sh(a.dir, "echo two > work; echo two > \"$$(printf 'u\\314\\210.txt')\"; echo two > README")?
+                did(a.id, "Edit", "{\"file_path\":\"work\"}", "")
+                did(b.id, "Edit", "{\"file_path\":\"u\u{308}.txt\"}", "")
+                // Only some disks take this for the same file, and there it is how the agent may well call it.
+                did(b.id, "Edit", "{\"file_path\":\"${if std.sys.Fs.exists("${a.dir}/readme")? { "readme" } else { "README" }}\"}", "")
+                publish_own_change(a, before, said(try save_files(home, a, false)), NOON, "")
+                assert change_of(a.id) == ("M\twork", "")
+            }
+        }
+    }
+}
