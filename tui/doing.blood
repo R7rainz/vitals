@@ -13,7 +13,7 @@ const SILENT_MS: u64 = 60_000
 /// What the turn of `x` is at, for its sign. `quiet` and `silent` stand for a phase in which the engine should say something,
 /// and `tries` for the next try once the wait for it is over.
 fn phase_shown(x: vitals.core.Agent, now: u64) -> str {
-    if x.state == "queued" && !(x.phase is "prepares" | "starts") { return NO_PLACE.clone() }
+    if x.state == "queued" && !x.begins() { return NO_PLACE.clone() }
     // A step or a check may take hours without a word, and what comes before and after the engine is work of Vitals itself.
     if x.state != "working" || !(x.phase is "starts" | "asks" | "thinks" | "writes" | "calls" | "retries" | "shortens") || x.heard == 0 { return x.phase.clone() }
     // The wait before the next try was told in advance. The runner of an engine of ours tells nothing meanwhile.
@@ -28,7 +28,7 @@ fn is_new(x: vitals.core.Agent, now: u64) -> bool { x.state == "queued" && (x.do
 /// The same in words, and what comes after them when they have to be cut. `step` names the step that runs.
 fn words_now(x: vitals.core.Agent, step: str, now: u64) -> (str, str) {
     // Before it has a place to work in, the daemon says what it waits for.
-    if x.state == "queued" && !(x.phase is "prepares" | "starts") { return (if is_new(x, now) { "Sent" } else { first_words(clean(x.doing, false), 200) }, "") }
+    if x.state == "queued" && !x.begins() { return (if is_new(x, now) { "Sent" } else { first_words(clean(x.doing, false), 200) }, "") }
     match phase_shown(x, now) {
         "silent" => return ("No sign of life", " for ${span(since(x.updated, now))}")
         "quiet" => return ("Quiet", " for ${span(since(x.heard, now))}, still running")
