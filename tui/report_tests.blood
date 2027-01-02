@@ -3,17 +3,17 @@ namespace vitals.tui
 const TOLD: str = """
 Your helpers are done. Check their results, then continue or report to the person. Not done yet, and you are woken again for it: Later.
 
-## Unit (fast): tests (0123456789ab): finished, and the project's check passed. Its work is on branch vitals/x in /copy
+## Unit (fast): tests (a0123456789ab): finished, and the project's check passed. Its work is on branch vitals/x in /copy
 
 **All 12** pass.
 
 ## What I did
 Read them.
 
-## Docs (ba9876543210): finished, and left a command running: make serve. You hear of it again if it goes on after that
+## Docs (aba9876543210): finished, and left a command running: make serve. You hear of it again if it goes on after that
 (no written answer)
 
-## Shop (aaaaaaaaaaaa): failed: The model did not answer
+## Shop (aaaaaaaaaaaaa): failed: The model did not answer
 Half of it
 """
 
@@ -27,11 +27,11 @@ test "a lead's chat has a row for each helper that is done, and their own words 
     item.open = true
     let all = std.text.join(plain_lines(lines_of(item, "Its helpers", Look {}, 100)), "\n")
     for part in ["▾ Its helpers", "Unit (fast): tests: finished, and the project's check passed. Its work is on branch", "What I did", "Read them.", "Half of it"] { assert all.contains(part) }
-    for part in ["report to the person", "0123456789ab", "ba9876543210", "You hear of it again"] { assert !all.contains(part) && !item.text.contains(part) }
+    for part in ["report to the person", "a0123456789ab", "aba9876543210", "You hear of it again"] { assert !all.contains(part) && !item.text.contains(part) }
 }
 
 test "any other text from its helpers stays as it is" {
-    for text in ["", "Your helpers are done.", "## Docs: finished", "## (0123456789ab): x", "## é (0123456789a): x", "# Docs (0123456789ab): finished"] { assert reports_in(text).is_empty() }
+    for text in ["", "Your helpers are done.", "## Docs: finished", "## Setup (docker): steps", "## Setup (b0123456789ab): steps", "## (a0123456789ab): x", "## é (a0123456789a): x", "# Docs (a0123456789ab): finished"] { assert reports_in(text).is_empty() }
     let s = Story.new("a1", 0)
     let _ = s.fill([vitals.core.Event { why: "helpers", ..ev(1, "user", "Something new") }, vitals.core.Event { why: "you", ..ev(2, "user", TOLD) }])
     assert [i.about.is_empty() for i in s.items if i.kind is .Asked] == [true, true]

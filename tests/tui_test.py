@@ -1055,6 +1055,10 @@ if os.fork() == 0:
         self.assertFalse({"Rye", "More flour"} & set(self.said(lead)))
         # All are done: the team goes by itself, and one row with what they came to stays.
         self.see(app, "✓ Baker", 20)
+        # What the lead was told has a row for each of them, without the words that are for the agent.
+        shown = self.see(app, squeeze("▸ Baker   finished"), 20)
+        self.assertNotIn("Your helpers are done", shown)
+        self.assertNotIn(ids["Baker"], shown)
         app.keys("\t")
         self.see(app, "Enter open")
 

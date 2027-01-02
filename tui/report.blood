@@ -4,8 +4,6 @@ namespace vitals.tui
 
 /// Who such a message is from.
 const HELPERS: str = "helpers"
-/// Letters of an id.
-const ID: u64 = 12
 
 struct Report { name: str, how: str, said: str }
 
@@ -20,14 +18,14 @@ fn reports_in(text: str) -> Vec<Report> {
     out
 }
 
-/// `## Tests (0123456789ab): finished`
+/// `## Tests (a0123456789ab): finished`
 priv fn head_of(line: str) -> Option<Report> {
     if !line.starts_with("## ") { return .None }
     let at: u64 = 3
     loop {
         let end = line.find_from("): ", at) ?? return .None
-        let start = std.u64.saturating_sub(end, ID + 2)
-        if start > 3 && line.floor_char_boundary(start) == start && line[start..].starts_with(" (") && vitals.core.is_safe_id(line[start + 2..end]) {
+        let start = std.u64.saturating_sub(end, vitals.core.AGENT_ID + 2)
+        if start > 3 && line.floor_char_boundary(start) == start && line[start..].starts_with(" (") && vitals.core.is_agent_id(line[start + 2..end]) {
             return .Some(Report { name: line[3..start].clone(), how: line[end + 3..].clone().replace(vitals.daemon.HEARS_AGAIN, ""), said: "" })
         }
         at = end + 1
