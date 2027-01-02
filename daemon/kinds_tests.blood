@@ -46,6 +46,7 @@ test "a yes to files covers what really lies in the project, and nothing that ru
         put("$dir/src/a.txt", "a")?
         put("$out/b.txt", "b")?
         put("$dir/.git/HEAD", "")?
+        std.sys.Fs.make_dir_all("$home/data")?
         for (from, to) in [(out.clone(), "$dir/away"), ("$out/none.txt", "$dir/hangs"), ("$dir/src", "$dir/near"), ("$dir/.git", "$dir/hidden")] { std.sys.Fs.symlink(from, to)? }
         let twin = std.sys.command("/bin/ln")
         twin.args = ["$out/b.txt", "$dir/twin.txt"]
@@ -92,6 +93,28 @@ test "a yes to files covers nothing for a chat that itself stands among settings
         }
         // The folder of Vitals can have another name, and then no dot tells it.
         provide { vitals.core.Hub.Live("$home/data", []) } { assert covers(home, "data/worktrees/a1") && !covers(home, "data/agents/a1") && !covers(home, "data/worktrees") }
+        // A list of accounts that nobody can read does not say which folders are theirs.
+        put("$home/data/accounts.json", "{")?
+        provide { vitals.core.Hub.Live("$home/data", []) } { assert !covers(home, "data/worktrees/a1") && !covers(home, "work") }
+    }
+}
+
+test "a yes to files reaches neither the records of Vitals nor the settings of Claude Code when those are links" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        // As for people who keep their settings in a project of their own.
+        for dir in ["one/vitals/agents/a1", "one/vitals/worktrees/a1", "one/notes", "two/claude/agents", "two/notes", "work", "user"] { std.sys.Fs.make_dir_all("$home/$dir")? }
+        for (to, from) in [("one/vitals", "user/.vitals"), ("two/claude", "user/.claude")] { std.sys.Fs.symlink("$home/$to", "$home/$from")? }
+        provide { vitals.core.Hub.Live("$home/user/.vitals", []) } {
+            for (dir, can) in [
+                ("one", false), ("one/vitals", false), ("one/vitals/agents/a1", false), ("user/.vitals/agents/a1", false), ("two", false), ("two/claude", false), ("two/claude/agents", false)
+                ("work", true), ("one/notes", true), ("two/notes", true), ("one/vitals/worktrees/a1", true), ("user/.vitals/worktrees/a1", true)
+            ] { assert "$dir ${covers(home, dir)}" == "$dir $can" }
+            assert kind_at("$home/one", "$home/user", "Write", r#"{"file_path":"vitals/accounts.json"}"#) == ""
+        }
+        // On a Mac another spelling is the same folder.
+        if std.sys.Fs.exists("$home/ONE")? { provide { vitals.core.Hub.Live("$home/one/vitals", []) } { assert !covers(home, "ONE/vitals/agents/a1") && !covers(home, "one/VITALS/agents/a1") } }
     }
 }
 
@@ -102,6 +125,7 @@ test "what later agents take as instructions always asks" {
         let dir = "$home/work"
         put("$dir/docs/agents-guide.md", "")?
         put("$dir/AGENTS.md", "")?
+        std.sys.Fs.make_dir_all("$home/data")?
         for (to, from) in [("$dir/docs/agents-guide.md", "$dir/docs/CLAUDE.md"), ("$dir/AGENTS.md", "$dir/notes.md")] { std.sys.Fs.symlink(to, from)? }
         provide { vitals.core.Hub.Live("$home/data", []) } {
             for (file, covers) in [
