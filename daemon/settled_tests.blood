@@ -41,6 +41,9 @@ test "a turn in a project that did not change starts no Git, and goes on from th
         assert was_asked(tmp.path()) && said(try changed_files(home, a, first, second)) == "M\tkey\nA\tother"
         let _ = was_asked(tmp.path())
         assert said(try save_files(home, a, true)) == second && !was_asked(tmp.path())
+        // A new Vitals can have the number of the one before, and after a loss of power the disk may lack what that had noted.
+        provide { vitals.core.Hub.Live(home, [a.clone()]), Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } { mark_cut_off() }
+        assert said(try save_files(home, a, true)) == second && was_asked(tmp.path())
         // What the turn before had made and a rule ignored is not the work of this one, also when it drops the rule.
         let _ = saves_sh(a.dir, "rm .gitignore key; echo x > other; chmod 644 other; echo new > built/more")?
         let third = said(try save_files(home, a, false))

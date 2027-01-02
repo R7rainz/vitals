@@ -13,6 +13,8 @@ const MAX_STEPS_TOLD: u64 = 60
 pub fn mark_cut_off() needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let home = vitals.core.Hub.home()
     for a in vitals.core.Hub.all() {
+        // Written without waiting for the disk, by a Vitals that can have had the same number as this one. So the next save is a full one.
+        std.sys.Fs.remove("${vitals.core.agent_dir(home, a.id)}/saves/settled") ?? ()
         if a.will_shorten && a.doing != vitals.engines.SHORTENING { note_not_shortened("Vitals ended before it came to that. Send /compact again", a) }
         // It had not started, and still waits for others.
         if !a.after.is_empty() || a.paused { continue }
