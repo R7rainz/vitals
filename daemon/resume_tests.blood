@@ -456,3 +456,15 @@ test "what others sent has turns of its own after a stop that only made room for
         assert unread(events).is_empty()
     }
 }
+
+test "a report that a message overtook comes again when its own turn fails too, and an older request of the person is not lost with it" {
+    let before: Vec<vitals.core.Event> = [past("user", "Bread"), ended(vitals.core.NEXT), past("user", "Paint"), past("error", "Failed"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }, past("session", "")]
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT)] {
+        for own in [past("error", "Failed"), ended(CUT_OFF)] {
+            let events = before.clone()
+            events.append_cloned([end.clone(), past("session", ""), own.clone(), past("user", "Next")])
+            let told = with_unread("Next", events)
+            assert told.contains("From helpers, not from the person:\nDone") && told.contains("Bread")
+        }
+    }
+}
