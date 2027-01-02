@@ -36,8 +36,8 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let tracked = "${s.store}/tracked"
     let head = ""
     let lists: Vec<std.sys.Command> = [
-        s.command(["ls-files", "-z", "-o", "-i", "--exclude-standard", "--directory"])
-        s.command(["ls-files", "-z", "-o", "--exclude-standard"])
+        // `ls-files --directory` also names a folder that is not ignored while all in it is, and then a new file there would stay out.
+        s.command(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching"])
         s.command(["for-each-ref", "--format=%(objectname) %(tree)", "refs/heads/saves"])
     ]
     let answers: Vec<Result<str, CopyError>> = []
@@ -56,8 +56,7 @@ priv fn Saves.save(s: Saves, starts: bool) -> str needs { std.sys.Fs, std.sys.Pr
     let named = s.reachable(read_saved(tracked)?)
     s.add_ignored(named)?
     if answers.is_empty() || !named.is_empty() { answers = run_beside(lists) }
-    let ignored = readable_names(next_of(mut answers)?)?
-    let nested = nested_in(readable_names(next_of(mut answers)?)?)
+    let (ignored, nested) = left_out_by(readable_names(next_of(mut answers)?)?)
     let saved = (next_of(mut answers) ?? "").trim().split(" ")
     if starts { write_saved(list, "$ignored$nested")? }
     let specs = "."
@@ -415,11 +414,15 @@ priv fn Saves.note_modes(s: Saves, commit: str, files: str) needs { std.sys.Fs }
     if !odd.is_empty() { write_saved("${s.store}/modes-$commit", odd)? }
 }
 
-/// Other repositories inside this one, among the files that Git does not know yet. It lists them as a folder, and everything else as files.
-priv fn nested_in(files: str) -> str {
-    let out = ""
-    for path in files.split("\0") { if path.ends_with("/") { out.push("$path\0") } }
-    out
+/// What is ignored, and other repositories inside this one, in what `git status` said. Of the files that Git does not know yet it lists only
+/// those as a folder.
+priv fn left_out_by(status: str) -> (str, str) {
+    let (ignored, nested) = ("", "")
+    for entry in status.split("\0") {
+        if (try std.text.strip_prefix(entry, "!! ")) is .Ok(path) { ignored.push("$path\0") }
+        if (try std.text.strip_prefix(entry, "?? ")) is .Ok(path) && path.ends_with("/") { nested.push("$path\0") }
+    }
+    (ignored, nested)
 }
 
 priv fn Saves.git(s: Saves, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { run_git(s.command(args))? }

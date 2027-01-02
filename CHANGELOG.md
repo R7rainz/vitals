@@ -2,6 +2,10 @@
 
 What changed for people who use Vitals, the newest version first. In Vitals: `/changelog`.
 
+## Unreleased
+
+- A new file in a folder that held only ignored files is now part of what a turn changed: you see it, `/undo` removes it and a review looks at it.
+
 ## 0.1.2 (2027-01-01)
 
 Long conversations made short, your MCP servers, and your files and commands right in a message.

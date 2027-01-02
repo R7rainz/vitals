@@ -281,3 +281,17 @@ test "commands side by side answer in their order, and neither much output, many
         assert (try next_of(mut all)).is_err()
     }
 }
+
+test "a new file in a folder that had only ignored files is part of the change" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "echo '*.log' > .gitignore; mkdir logs; echo mine > logs/a.log")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "echo new > logs/notes; echo more >> logs/a.log")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "A\tlogs/notes"
+    }
+}
