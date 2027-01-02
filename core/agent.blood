@@ -61,6 +61,8 @@ pub struct Agent {
     pub mixed: bool = false
     /// Turns in a row that agents asked for, and messages of theirs that it read meanwhile, with no word from the person.
     pub unattended: u64 = 0
+    /// When that count last began anew, because the person wrote to it, or to one it works for. 0 for never.
+    pub word_at: u64 = 0
     /// Messages that were shown as waiting and that no turn has read or begun with. It may be too many, but is never too few: whoever needs
     /// to know looks into the history then, and only then.
     pub unread: u64 = 0
@@ -250,6 +252,11 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
     if e.kind == "read" || (e.kind == "user" && !e.call.is_empty()) { a.unread = std.u64.saturating_sub(a.unread, 1) } else if e.kind == "user" && a.state != "needs_you" { a.unread = 0 }
     match e.kind {
         "closed" => a.closed = e.why.clone()
+        "attended" => {
+            a.unattended = 0
+            // The time of that word and not of now, so that it counts once whatever the clock does.
+            a.word_at = std.num.parse_u64(e.detail) ?? e.ts
+        }
         "user" => {
             a.turns += 1
             a.turn_started = e.ts
@@ -265,6 +272,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
                 a.tasks = 0
             }
             // The person asked for every run of an automation, so its count starts anew.
+            // Going on with another account or connection is no new word.
+            if e.why == "you" && e.account.is_empty() { a.word_at = e.ts }
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
             a.after = []
@@ -303,6 +312,7 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "read" => {
             if e.why == "you" {
                 a.unattended = 0
+                a.word_at = e.ts
                 return
             }
             a.mixed = true

@@ -265,6 +265,14 @@ test "a message read in the middle makes the turn no longer the person's alone, 
     assert a.mixed && a.unattended == 0
     a.apply(Event { kind: "user", why: "you" })
     assert !a.mixed && a.unattended == 0
+    // A word to its lead counts too, and changes nothing else.
+    a.apply(Event { kind: "read", why: "a2", ts: 5 })
+    a.apply(Event { kind: "attended", detail: "4", ts: 9 })
+    assert a.unattended == 0 && a.word_at == 4 && a.mixed && a.state == "queued"
+    a.apply(Event { kind: "user", why: "you", account: "work", ts: 20 })
+    assert a.word_at == 4
+    a.apply(Event { kind: "user", why: "you", ts: 21 })
+    assert a.word_at == 21
 }
 
 test "one that has answered stays in reach while a command of it still runs, and is not at work" {
