@@ -135,8 +135,9 @@ fn App.draw_offer(a: App, mut v: tui.View<Msg>, t: tui.Theme) {
         let first = !o.group.is_empty() && (i == top || all[i - 1].group != o.group)
         if first && !is_names && !(lines_on && i == top) { lines.push(([Piece { text: "$edge${ui.tokens.fit(o.group, width - margin - after, .Right)}", ink: .Below }], .None)) }
         let here = i == at
-        let name = ui.tokens.fit(o.text, names, .Right)
-        let end = if name == o.text { name.len() } else { std.u64.saturating_sub(name.len(), "…".len()) }
+        // Commands often differ only at their end.
+        let name = if o.run is .EndYes { .. } { both_ends(o.text, names) } else { ui.tokens.fit(o.text, names, .Right) }
+        let end = if name == o.text { name.len() } else { name.find("…") ?? 0 }
         let parts: Vec<Piece> = [Piece { text: pad_left("${if here { a.look.cursor.clone() } else { " " }}${if margin > 1 { " " } else { "" }}", margin), ink: .Mark }]
         parts.append_move(lit_up(name, [x for x in o.places if x < end], if here { .Strong } else { ink_of_offer(o) }))
         parts.push(Piece { text: "${std.text.repeat(" ", names - name.str_width())} ${if o.now { a.look.finished.clone() } else { " " }} ", ink: .Good })

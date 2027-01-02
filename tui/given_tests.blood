@@ -57,3 +57,19 @@ test "what holds stands under the box and in /yes, and one press takes it back" 
     enter(mut app)
     assert app.calls.contains(Call.EndYes { id: "c", number: 7 })
 }
+
+test "two long commands that differ only at their end look different in /yes" {
+    for width in [40u16, 80] {
+        let app = writing_to("c")
+        let long = "docker compose --file deploy/production.yaml run --rm migrate --database shop --to"
+        app.agents[app.find("c") ?? 0].given = [vitals.core.Given { number: 1, kind: "command", what: "$long 41" }, vitals.core.Given { number: 2, kind: "command", what: "$long 42" }]
+        press(mut app, "/yes ")
+        let text = picture_of(mut app, width, 30)
+        assert text.contains("docker") && text.contains("--to 41") && text.contains("--to 42")
+    }
+}
+
+test "a text that is too long keeps both of its ends" {
+    assert [both_ends("abcdefghij", w) for w in [10u64, 9, 6, 3, 2, 1, 0]] == ["abcdefghij", "abcd…ghij", "abc…ij", "a…j", "a…", "…", ""]
+    for w in 1u64..12 { assert both_ends("漢字と仮名のabc漢字", w).str_width() <= w }
+}
