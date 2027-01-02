@@ -74,6 +74,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - In a narrow window the first choices of a new chat no longer begin with stray dots.
 - In a narrow window you can read what a helper asks you. The question takes the empty places in its row now.
 - In a narrow window `/usage` shows the whole name of a model or login. A long one stands over its numbers now.
+- A helper that has its place but takes long to start no longer looks as if it still waited for one. It counts as working, and its lead hears the same.
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 - A message that waited for the next turn is kept when Vitals is killed or the computer goes down right as the turn before it ends. The chat offers to go on with it. Before, it stood there as waiting and was never read.
