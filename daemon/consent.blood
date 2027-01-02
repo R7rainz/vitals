@@ -27,9 +27,9 @@ pub fn only_for_the_person(me: vitals.core.Agent, what: str) fails { No } {
     if me.mixed { fail No { status: 403, message: "Another agent wrote to you in this turn, so it is not certain that the person wants this. Only they can ask for it, in a message of their own" } }
 }
 
-/// Settings that decide what the person gets to hear, or that later agents get as an instruction. The others only change how
+/// Settings that decide what the person gets to hear or how long agents go on without them, or that later agents get as an instruction. The others only change how
 /// Vitals looks and how it works.
-pub fn setting_needs_yes(name: str) -> bool { name.starts_with("notify.") || name.starts_with("agents.") }
+pub fn setting_needs_yes(name: str) -> bool { name == "alone" || name.starts_with("notify.") || name.starts_with("agents.") }
 
 /// Tells the person that something lasting was changed, in the app and as a notification. No setting turns this off, and it
 /// says so whoever did it: an agent with a shell can read the key and get past our tools.
@@ -158,7 +158,7 @@ fn guarded_changes(before: vitals.config.Settings, after: vitals.config.Settings
     }
     for k in before.agents { if !after.agents.any({ b => b.name == k.name }) { out.push("no kind of agent ${k.name} any more") } }
     for k in vitals.config.knobs() {
-        if !k.name.starts_with("notify.") && k.name != "mode" { continue }
+        if !k.name.starts_with("notify.") && !(k.name is "mode" | "alone") { continue }
         let now = vitals.config.value_of(after, k.name)
         if vitals.config.value_of(before, k.name) != now { out.push("${k.name}: $now") }
     }

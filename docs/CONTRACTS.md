@@ -32,6 +32,7 @@ Fields are in `core/event.blood`. What each kind does to an agent is in `core/ag
 | `later` | the person put a message off until a limit starts over, or took it back. It says nothing about the turn | `text` = all that is put off in this chat now, empty when it was taken back, `mode` = the one they saw, `call` = the number of the `later` event it replaces, 0 for none, `detail` = the messages that waited for the turn to end and that it puts off, as `["text"]`: they wait for that no more |
 | `closed` | the chat left every list, with all it has | `why` = `you` or the lead that did it, `text` |
 | `opened` | it is back in the lists, because somebody opened it or has something for it, which then follows. A `user` or a `message` event alone opens it too | `why` = `you`, or who has something for it |
+| `attended` | the person wrote to one it works for, so its turns without them (`Agent.unattended`) count from 0 again. It is written only when that count has reached `vitals.alone`. Nobody sees it | `detail` = when they wrote that, in Unix milliseconds (`Agent.word_at`) |
 | `copy` | the agent got its own Git worktree | `text` = branch, `detail` = folder |
 | `changed` | files changed during the turn, or by an undo. Comes just before the end of the turn | `text` = how many, `detail` = one `A`, `M` or `D`, a tab and a path per line, `call` = the two save points. Its `seq` is what an undo asks for. `ok` = false when the files could not be listed. What surely is another agent's work in the same folder is left out: a new file that still is as that one wrote it, and everything this one did not name when it ran no command. `why` = `shared` when some of it may still be another agent's, `cut_off` when it was found after a crash and may hold the person's own edits |
 | `ran` | a command that the person ran with `!` has ended. The agent reads it once, in the `detail` of the next `user` or `message` event that they write. Of one that still runs then it reads what was printed so far, and again only when there is more | `text` = the command, `detail` = its output, start and end, `ok`, `why` = how it ended, empty for a good end, `call` = its number. While it runs, `why` = `going` and `detail` = the last of its output so far: shown live, never saved |
@@ -537,7 +538,8 @@ whatever the person writes next, after their text and under the name of its send
 has read every waiting `message` that is not from `you`. A yes that needs no turn is followed by a `user` event of its own for them,
 with the last sender as `why`. A restart of Vitals changes none of this.
 
-The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear, or
+The same yes is needed when an agent changes `vitals.notify.*`, because that decides what the person gets to hear, `vitals.alone`, because that
+decides how long agents go on without the person, or
 `vitals.agents.*`, because later agents get it as an instruction. One question can hold all parts of a kind.
 
 ## When a lead hears of its helpers
@@ -789,7 +791,7 @@ plus `error` in `GET /api/config`, which the page shows.
 
 The full list, with what each one does and its default, is `config/catalog.blood`. It is what `change_setting` lists.
 
-- `vitals.slots`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.motion`, `vitals.work`, `vitals.panes`,
+- `vitals.slots`, `vitals.alone`, `vitals.model`, `vitals.effort`, `vitals.mode`, `vitals.awake`, `vitals.calm`, `vitals.hints`, `vitals.motion`, `vitals.work`, `vitals.panes`,
   `vitals.panes_most`, `vitals.updates`, `vitals.notify.{need,failed,done,helpers}`.
 - `vitals.team`: `top`, `rows` or `beside`. `vitals.widgets`: names of widgets with blanks between, or `none`.
 - `vitals.theme.name`: one of those in `config/themes.blood`, such as `mint` or `gruvbox`. `vitals.theme.<part>` for `accent need cool warm green aqua yellow
