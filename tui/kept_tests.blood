@@ -157,3 +157,16 @@ test "no picture copies a chat, alone, side by side or with its helpers" {
         assert bytes < 500_000
     }
 }
+
+test "no rows are kept for steps that are folded away, however many a turn has" {
+    let app = ready(90)
+    app.go("a")
+    app.start_reading()
+    let events: Vec<vitals.core.Event> = [ev(1, "user", "Go")]
+    for n in 0u64..300 {
+        events.push(call_of(2 * n + 2, "Bash", "c$n", "{\"command\":\"make $n\"}"))
+        events.push(vitals.core.Event { call: "c$n", ..result_of(2 * n + 3, "Bash", true) })
+    }
+    has_said(mut app, events)
+    assert is_right(mut app, 90, 24) && app.reader.story.items.len() > 300 && app.reader.kept.len() == 1
+}

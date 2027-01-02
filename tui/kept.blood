@@ -20,7 +20,8 @@ fn Reader.keep_rows(mut r: Reader, look: Look) {
     let range = r.heights.visible_range(r.page, 0)
     if !r.kept.is_empty() { r.kept.retain({ k => k.at >= range.first && k.at < range.end }) }
     for i in range.first..range.end {
-        if i >= r.story.items.len() || !r.story.items[i].is_kept() { continue }
+        // Steps that are folded away have no row, and there may be a thousand of them in one place.
+        if i >= r.story.items.len() || r.heights.height(i) == 0 || !r.story.items[i].is_kept() { continue }
         let top = r.heights.top(i)
         let from = std.num.max<i64>(range.offset_y - top, 0).to_u64()
         let to = std.num.clamp<i64>(range.offset_y + r.page - top, 0, r.heights.height(i)).to_u64()
