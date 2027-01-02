@@ -1170,6 +1170,7 @@ vitals.keys.next = "l"
 | Setting | What it does | Default |
 |---|---|---|
 | `slots` | How many of the agents that other agents and automations start work at once, 1 to 64. After `vitals restart` | 8 |
+| `alone` | How many turns in a row an agent works for other agents before it waits for a word from you, 5 to 1000. What you write to a lead counts for its helpers too. An agent can change it only with your yes | 25 |
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
 | `mode` | The mode of new chats: `auto`, `plan` or `ask`. An agent cannot change this one, not even with your yes | auto |
@@ -1334,6 +1335,7 @@ A project can bring its own Claude settings, in `.claude/settings.json`. They ca
 | "Vitals is not running" | Press Esc, then `S` to start it again. No chat is lost |
 | "1 agent was cut off" | The computer or Vitals stopped in the middle. Press Esc, then `o` to go on with this one or `C` for all. It is your choice, because the last step may run twice |
 | An agent waits "for a free slot" | 8 agents already work for other agents or on their own. It starts when one is done. What you send yourself never waits. `/settings slots 12` and then `vitals restart` allow more |
+| "It has worked 25 turns in a row without you" | Agents woke each other that often with no word from you, so Vitals stops it before it uses up your limit. Write to it, or tell its lead to go on with it. `/settings alone 100` allows more, such as for a night |
 | Vitals says "Memory is almost full" | The line names what takes most of it. Nothing is stopped or held up. Close what you do not need, or let fewer agents work at once |
 | "Waits for work, free again at 15:40" | All accounts are used up. It goes on by itself then, or at once when you add another account |
 | "Waits for the connection" | The model cannot be reached. The agent goes on by itself when the connection is back. Ctrl+C ends the wait |

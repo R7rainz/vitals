@@ -564,6 +564,43 @@ esac
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
         self.assertEqual(self.wait(id, "idle")["unattended"], 0)
 
+    def test_a_word_to_the_lead_counts_for_its_helpers(self):
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.alone = 5\n")
+        lead, other = self.new("step"), self.new("step")
+        self.wait(lead, "idle")
+        helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        below = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": helper})[1]["id"]
+        say = lambda to, who: self.call("POST", f"/api/agents/{to}/prompt", {"text": "step", "from": who})[0]
+        for id, boss in ((helper, lead), (below, helper)):
+            self.wait(id, "idle")
+            while self.agent(id)["unattended"] < 5:
+                self.assertEqual(say(id, boss), 200)
+                self.wait(id, "idle")
+            # The lead was asked before this one began, so that word is not about it.
+            self.assertEqual(say(id, boss), 409)
+            self.assertIn("5 turns", self.wait(id, "needs_you")["doing"])
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.wait(lead, "idle")
+        # Only its own lead may wake one that waits for the person.
+        self.assertEqual(say(helper, other), 409)
+        for id, boss in ((below, helper), (helper, lead)):
+            self.assertEqual(say(id, boss), 200)
+            self.wait(id, "idle")
+            # What it did is reported to its lead, which may count as another turn there.
+            self.until(lambda: self.agent(id)["reported"] == self.agent(id)["turns"])
+            self.assertLess(self.wait(id, "idle")["unattended"], 5)
+        # That word counts once.
+        while self.agent(helper)["unattended"] < 5:
+            self.assertEqual(say(helper, lead), 200)
+            self.wait(helper, "idle")
+        self.assertEqual(say(helper, lead), 409)
+        # More turns count at once, also for one that waits already.
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.alone = 50\n")
+        self.assertEqual(say(helper, lead), 200)
+        self.assertGreater(self.wait(helper, "idle")["unattended"], 5)
+        # That it counted anew was no act of the person in that chat, so its lead may still close it.
+        self.assertEqual(self.call("POST", f"/api/agents/{helper}/close?by={lead}")[0], 200)
+
     def test_a_lead_hears_from_a_helper_after_the_person_answered_it(self):
         lead = self.new("step")
         self.wait(lead, "idle")
@@ -1391,6 +1428,25 @@ def stay():
         self.assertTrue(self.until(lambda: not any(a["state"] == "working" for a in self.call("GET", "/api/state")[1]["agents"])))
         self.assertEqual(self.call("POST", f"/api/agents/{chat}/undo", {"seq": self.events(chat, "changed")[0]["seq"], "sure": True})[0], 200)
         self.assertTrue(self.until(lambda: not os.path.exists(f"{repo}/written.txt")))
+
+    def test_stop_ends_what_a_command_started_right_before_the_answer(self):
+        """Its parent ends soon after, so only the look at the answer can find it."""
+        script = "import subprocess, sys, time; time.sleep(1.8); p = subprocess.Popen(['sleep', '600'], start_new_session=True); open(sys.argv[1] + '-server', 'w').write(str(p.pid)); " \
+            "import os\nwhile not os.path.exists(sys.argv[1] + '-go'): time.sleep(0.02)"
+        self.claude_that(self.BEHIND + f"""
+subprocess.Popen([sys.executable, "-c", {script!r}, folder], start_new_session=True)
+while not os.path.exists(folder + "-server"): time.sleep(0.02)
+stay()
+""")
+        chat = self.new("go")
+        self.assertTrue(self.until(lambda: self.agent(chat)["answered"], seconds=10))
+        time.sleep(1)
+        self.put("cfg-go", "yes")
+        time.sleep(0.3)
+        server = self.read(f"{self.home}/cfg-server")
+        self.assertTrue(self.lives(server))
+        self.call("POST", f"/api/agents/{chat}/stop")
+        self.assertTrue(self.until(lambda: not self.lives(server)))
 
     def test_a_lead_hears_of_a_helper_that_left_a_command_running(self):
         """Such as a server, which may never end. The answer counts once, and what the helper says after the command counts once more."""
@@ -3748,9 +3804,18 @@ exit 1
             rows = subprocess.check_output(["ps", "-axo", "ppid=,command="], text=True).splitlines()
             return [r for r in rows if r.split()[0] == str(self.proc.pid) and "caffeinate -i -w" in r]
         id = self.new("slow slow slow")
-        self.wait(id, "working")
+        others = [self.new("slow slow slow") for _ in range(3)]
+        for a in (id, *others): self.wait(a, "working")
         self.assertTrue(self.until(held))
-        self.wait(id, "idle")
+        # One for all of them, because each costs 1.7 MB.
+        time.sleep(0.5)
+        self.assertEqual(len(held()), 1)
+        # Somebody ends it. The next agent that starts has one again.
+        pid = int(subprocess.check_output(["pgrep", "-P", str(self.proc.pid), "caffeinate"], text=True))
+        os.kill(pid, signal.SIGKILL)
+        others.append(self.new("slow slow slow"))
+        self.assertTrue(self.until(lambda: len(held()) == 1 and subprocess.run(["pgrep", "-P", str(self.proc.pid), "caffeinate"], capture_output=True, text=True).stdout.strip() not in ("", str(pid))))
+        for a in (id, *others): self.wait(a, "idle")
         self.assertTrue(self.until(lambda: not held()))
         self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.awake = false"})[1]["awake"], False)
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow"})

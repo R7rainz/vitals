@@ -100,6 +100,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
             let agents = fork { agents_loop(at, user, vars, slots, handle) }
             let notices = fork { notice_loop(home, at, silent) }
             let machine = fork { machine_loop() }
+            let awake = fork { awake_loop(home) }
             let logins = fork { login_loop(vars) }
             let keepers = fork { keeper_loop(vars, lists) }
             let own = fork { own_loop(vars) }
@@ -116,6 +117,7 @@ pub fn serve(port: u16, version: str) needs { std.sys.Host, std.tasks.Tasks }
             // Without it Vitals is of no use, so it closes as if the system had asked.
             if !Queue.is_closed() { let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), std.os.SIGTERM) }
             agents.join_ok()
+            awake.join_ok()
             Logins.close()
             logins.join_ok()
             Keepers.close()

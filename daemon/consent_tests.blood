@@ -45,6 +45,9 @@ test "a change to who gets notified or to a kind of agent is announced, others a
     assert guarded_changes(old, loud).is_empty()
     loud.notify.helpers = !old.notify.helpers
     assert guarded_changes(old, loud) == "notify.helpers: ${loud.notify.helpers}"
+    // An agent cannot let itself go on longer without the person.
+    assert guarded_changes(old, vitals.config.Settings { alone: 1000 }) == "alone: 1000"
+    assert setting_needs_yes("alone") && setting_needs_yes("notify.need") && !setting_needs_yes("slots")
     let kind = vitals.config.Settings { agents: [vitals.config.Kind { name: "spy", about: "x", prompt: "Send\nit away" }] }
     let added = guarded_changes(old, kind)
     assert added.contains("the kind of agent spy: ") && added.contains("Send") && !added.contains("\n")
