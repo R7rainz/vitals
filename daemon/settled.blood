@@ -1,0 +1,286 @@
+/// What a save point need not ask Git again: which folder is the top of the project, and whether anything there changed since the last one.
+/// To start Git takes longer than to look at a thousand files. So Vitals compares their names, sizes and times itself, and says "nothing
+/// changed" only when that is sure. Whatever it cannot tell goes the full way in save.blood. It only reads the project.
+namespace vitals.daemon
+
+/// A file that is younger than this can change again without getting another time, because some disks count in steps of two seconds.
+/// shortcut: with a project on another computer whose clock is slower, a change in the very moment of a save can go unseen until the next one.
+/// Take the time from a file beside the project when somebody works that way.
+const SURE_AFTER_NS: i64 = 2_000_000_000
+
+/// Files and folders that Vitals looks at by itself. With more, Git is not much slower, because it uses all cores.
+const MOST_FILES: u64 = 30_000
+
+/// What the last full save found, for the next one. An empty print is one that was not sure, and equals none.
+@derive(std.Json)
+struct Settled {
+    /// The Vitals that wrote it. After a loss of power the disk can lack what was written last, so another one begins anew.
+    by: str = ""
+    root: str = ""
+    commit: str = ""
+    /// Every file that belongs in a save point, and our own notes about them.
+    files: str = ""
+    store: str = ""
+    /// The rules that ignore files, and the project's Git, when a turn or an undo last began with a full save.
+    rules: str = ""
+    git: str = ""
+}
+
+/// What Git said about the folder of an agent, and the settings by which it said so.
+@derive(std.Json)
+priv struct Place {
+    print: str = ""
+    root: str = ""
+    /// Files outside the project that say what it ignores, or that could. Empty when Git did not tell.
+    lists: Vec<str> = []
+}
+
+/// Names, sizes and times of many files as one short text, and the newest of the times.
+struct Print {
+    hash: std.hash.Blake3
+    line: std.bytes.Bytes
+    newest: i64 = 0
+    /// Something that cannot be told from outside.
+    unsure: bool = false
+}
+
+priv fn Print.new() -> Print { Print { hash: std.hash.Blake3.new(), line: std.bytes.Bytes.new() } }
+
+priv fn Print.say(mut p: Print, text: str) {
+    p.line.push_str(text)
+    p.line.push_byte(0)
+    if p.line.len() > 65_536 {
+        p.hash.update(p.line.view_of())
+        p.line.clear()
+    }
+}
+
+priv fn Print.time(mut p: Print, info: std.sys.Stat) { p.newest = std.num.max(p.newest, std.num.max(info.modified.ns, info.changed.ns)) }
+
+/// Nobody can set the time of the last change by hand, unlike that of the text.
+priv fn Print.put(mut p: Print, name: str, info: std.sys.Stat) {
+    p.time(info)
+    p.line.push_str(name)
+    for n in [info.mode.to_i64(), info.len.to_i64(), info.inode.to_i64(), info.modified.ns, info.changed.ns] {
+        p.line.push_byte(0)
+        p.line.push_i64(n)
+    }
+    p.say("")
+}
+
+/// A single file, and where it leads when it is a link, as settings often are.
+priv fn Print.add(mut p: Print, path: str) needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(info) => {
+            p.put(path, info)
+            if info.kind is .Symlink {
+                let to = std.sys.Fs.resolve(path) ?? ""
+                if (try std.sys.Fs.lstat(to)) is .Ok(there) { p.put(to, there) } else { p.unsure = true }
+            }
+        }
+        .Err(e) => {
+            if !(e.kind is .NotFound || e.kind is .NotDir) { p.unsure = true }
+            p.say("no $path")
+        }
+    }
+}
+
+/// To compare with one that was sure.
+fn Print.text(p: Print) -> str {
+    if p.unsure { return "" }
+    let all = std.hash.Blake3.new()
+    all.update(p.hash.finish())
+    all.update(p.line.view_of())
+    let out = std.bytes.Bytes.new()
+    for b in all.finish() { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// The same, or nothing when something may have changed since `began` or can change again unseen.
+priv fn Print.sure(p: Print, began: i64) -> str { if p.newest < began - SURE_AFTER_NS { p.text() } else { "" } }
+
+/// Now, by the clock of the disk. 0 when it cannot be asked, and then nothing is sure.
+fn clock_in(store: str) -> i64 needs { std.sys.Fs } {
+    write_note("$store/clock", "") ?? return 0
+    (std.sys.Fs.lstat("$store/clock") ?? return 0).modified.ns
+}
+
+/// The files of a project as they are now.
+struct Files {
+    all: Print
+    /// The `.gitignore` files among them.
+    rules: Print
+    /// Those whose permissions Git would forget: the permissions, a zero byte, the name and a zero byte.
+    modes: str = ""
+}
+
+/// Looks at everything in the project that is not in `left_out`, as `git status` names it: a folder with a `/` at the end. In doubt about links, other
+/// repositories and folders that nobody can read, and then it stops, unless `to_end` wants all of the permissions.
+fn look_at_files(root: str, left_out: str, to_end: bool) -> Files needs { std.sys.Fs } {
+    let f = Files { all: Print.new(), rules: Print.new() }
+    let out: Set<str> = Set.new()
+    for path in left_out.split("\0") { if !path.is_empty() { let _ = out.insert(path.clone()) } }
+    let count: u64 = 0
+    let folders: Vec<str> = [""]
+    while (to_end || !f.all.unsure) && (try folders.pop()).ok() is .Some(folder) {
+        // What was deleted or renamed shows only in the time of its folder.
+        if (try std.sys.Fs.lstat("$root/$folder")) is .Ok(info) { f.all.time(info) }
+        let found = std.sys.Fs.list_lossless("$root/$folder") catch { _ => { f.all.unsure = true; continue } }
+        if !found.invalid.is_empty() { f.all.unsure = true }
+        for x in found.entries {
+            if x.name == ".git" {
+                if !folder.is_empty() { f.all.unsure = true }
+                continue
+            }
+            let path = "$folder${x.name}"
+            let info = std.sys.Fs.lstat("$root/$path") catch { _ => { f.all.unsure = true; continue } }
+            count += 1
+            if count > MOST_FILES { f.all.unsure = true }
+            let is_folder = info.kind is .Dir
+            if is_folder { path.push("/") }
+            if x.name == ".gitignore" { f.rules.put(path, info) }
+            if out.contains(path) {
+                f.all.say(path)
+            } else if is_folder {
+                f.all.say(path)
+                folders.push(path)
+            } else {
+                if !(info.kind is .File) { f.all.unsure = true; continue }
+                f.all.put(path, info)
+                let mode = info.mode & 0o777
+                if mode != 0o644 && mode != 0o755 { f.modes.push("${mode >> 6 & 7}${mode >> 3 & 7}${mode & 7}\0$path\0") }
+            }
+        }
+    }
+    f
+}
+
+/// Where the Git of a project keeps what belongs to this folder, and what all its copies share.
+priv fn git_folders(root: str) -> (str, str) needs { std.sys.Fs } {
+    let own = "$root/.git"
+    let link = (std.sys.Fs.read_regular_bounded(own, 4096) ?? std.bytes.Bytes.new()).to_str() ?? ""
+    let to = (std.text.strip_prefix(link, "gitdir: ") ?? "").trim()
+    if !to.is_empty() { own = std.path.join(root, to) }
+    let shared = (std.sys.Fs.read_text("$own/commondir") ?? "").trim()
+    (own.clone(), if shared.is_empty() { own } else { std.path.join(own, shared) })
+}
+
+/// What decides which folder Git calls the top of a project and what it ignores there, and the Git that said so.
+priv fn settings_print(root: str, program: str, lists: Vec<str>) -> Print needs { std.sys.Fs } {
+    let p = Print.new()
+    let (own, shared) = git_folders(root)
+    // Each look of Git changes the times of the folder itself.
+    if (try std.sys.Fs.lstat("$root/.git")) is .Ok(info) && info.kind is .Dir { p.say("${info.inode}") } else { p.add("$root/.git") }
+    for file in [program.clone(), "$own/commondir", "$own/config.worktree", "$shared/config", "$shared/info/exclude"] { p.add(file) }
+    for file in lists { p.add(file) }
+    p
+}
+
+/// Everything in the project's Git that the start of a turn asks about: what it tracks and ignores, and whether the versions we borrow are
+/// all there. A clean-up removes those from one of its folders, which then has another time.
+fn Saves.git_print(s: Saves) -> Print needs { std.sys.Fs } {
+    let place = place_in(s.store)
+    let p = settings_print(s.root, s.program, place.lists)
+    let (own, shared) = git_folders(s.root)
+    let on = (std.sys.Fs.read_text("$own/HEAD") ?? "").trim()
+    for file in ["$own/HEAD", "$own/index", "$shared/${std.text.strip_prefix(on, "ref: ") ?? "HEAD"}", "$shared/packed-refs", "$shared/reftable", "$shared/objects"] { p.add(file) }
+    for x in std.sys.Fs.list("$shared/objects") ?? [] { p.add("$shared/objects/${x.name}") }
+    // It borrows from a third one, which we do not watch.
+    if std.sys.Fs.exists("$shared/objects/info/alternates") ?? true { p.unsure = true }
+    if place.lists.is_empty() { p.unsure = true }
+    p
+}
+
+/// The last save point when it still holds exactly what is on the disk, found without starting any program. It leaves everything as a full
+/// save would, above all the list of what a turn that begins now may not touch.
+fn Saves.still_right(s: Saves, was: Settled, starts: bool) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    if was.files.is_empty() || was.by != this_vitals() || was.root != s.root || was.store != s.own_print() { return .None }
+    if starts && (was.rules.is_empty() || was.git.is_empty() || was.git != s.git_print().text()) { return .None }
+    let left_out = std.sys.Fs.read_text("${s.store}/left-out-next") ?? return .None
+    let now = look_at_files(s.root, left_out, false)
+    if was.files != now.all.text() { return .None }
+    if starts {
+        if was.rules != now.rules.text() { return .None }
+        write_saved("${s.store}/left-out", left_out) ?? return .None
+        s.note_modes(was.commit, now.modes) ?? return .None
+    }
+    .Some(was.commit.clone())
+}
+
+fn Saves.settled(s: Saves) -> Settled needs { std.sys.Fs } { std.json.decode<Settled>(std.sys.Fs.read_text("${s.store}/settled") ?? "{}") ?? Settled {} }
+
+/// Notes what a full save that began at `began` found in `files`. Without the note the next one is a full save again, so a failure is none.
+fn Saves.settle(s: Saves, was: Settled, starts: bool, began: i64, commit: str, left_out: str, files: Files) needs { std.sys.Fs, std.sys.Process } {
+    let now = Settled { by: this_vitals(), root: s.root.clone(), commit: commit.clone(), files: files.all.sure(began), store: s.own_print(), rules: was.rules.clone(), git: was.git.clone() }
+    if starts {
+        now.rules = files.rules.sure(began)
+        now.git = s.git_print().sure(began)
+    }
+    write_note("${s.store}/left-out-next", left_out) ?? return
+    write_note("${s.store}/settled", std.json.encode(now)) ?? ()
+}
+
+/// Our own files that a save changes, so nobody else should have.
+priv fn Saves.own_print(s: Saves) -> str needs { std.sys.Fs } {
+    let p = Print.new()
+    for file in ["${s.store}/index", "${s.store}/$NEWEST", s.program.clone()] { p.add(file) }
+    p.text()
+}
+
+priv fn this_vitals() -> str needs { std.sys.Process } { "${std.sys.Process.pid()}" }
+
+priv fn place_in(store: str) -> Place needs { std.sys.Fs } { std.json.decode<Place>(std.sys.Fs.read_text("$store/place") ?? "{}") ?? Place {} }
+
+/// Git itself. On a Mac `/usr/bin/git` only looks for it, which takes longer than most of what a turn asks. Empty before the first look.
+fn known_git(home: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$home/git-program") ?? "" }
+
+/// The top folder of the agent's project, see `top_by`. Asks Git only when something changed that it goes by. An update can take away the Git
+/// we know, or leave one that does not start. Then it does not answer this either, and is looked up again.
+pub fn root_of(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let (top, store, program) = (top_at(a.dir)?, "${vitals.core.agent_dir(home, a.id)}/saves", known_git(home))
+    let place = place_in(store)
+    if !place.print.is_empty() && place.print == settings_print(top, program, place.lists).text() { return place.root }
+    let _ = private_dir(store)?
+    let began = clock_in(store)
+    place = place_by(program, a.dir, top) catch {
+        CopyError { .. } => {
+            // A real failure goes out here.
+            let root = project_root(a.dir)?
+            program = "${git(root, ["--exec-path"])?}/git"
+            if (git_from(program, root, ["--version"]) ?? "").is_empty() { program = "git" }
+            std.sys.Fs.write_atomic("$home/git-program", std.bytes.of_str(program)) ?? ()
+            place_by(program, a.dir, top)?
+        }
+    }
+    place.print = settings_print(top, program, place.lists).sure(began)
+    write_note("$store/place", std.json.encode(place)) ?? ()
+    place.root
+}
+
+/// What `program` says about `dir`, in a project whose top folder should be `top`.
+priv fn place_by(program: str, dir: str, top: str) -> Place needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    if program.is_empty() { fail refused("") }
+    let told = run_beside([
+        in_project(program, dir, ["rev-parse", "--show-toplevel"])
+        in_project(program, dir, ["var", "GIT_CONFIG_GLOBAL"])
+        in_project(program, dir, ["config", "-z", "--show-origin", "--path", "--get-regexp", "^(core\\.excludesfile|include\\.path|includeif\\..*\\.path)$$"])
+    ])
+    let root = top_by(top, dir, next_of(mut told)?.trim())?
+    Place { root: root.clone(), lists: lists_by(root, next_of(mut told) ?? "", next_of(mut told) ?? "") }
+}
+
+/// The files that `git var` and `git config` named, and the list that Git reads beside the first when no other is named. Empty when an older Git
+/// does not know them. An entry of `git config` is the file it stands in, a zero byte, its name, a line break, a path and a zero byte.
+fn lists_by(root: str, settings: str, entries: str) -> Vec<str> {
+    let out = [f.clone() for f in settings.lines() if !f.is_empty()]
+    for f in out.clone() { if f.ends_with("/git/config") { out.push("${f[0..f.len() - "config".len()]}ignore") } }
+    if out.is_empty() { return out }
+    let parts = entries.split("\0")
+    for i in 0..parts.len() / 2 {
+        let file = std.path.join(root, std.text.strip_prefix(parts[i * 2], "file:") ?? "")
+        let pair = std.text.split_once(parts[i * 2 + 1], "\n") ?? continue
+        out.push(file.clone())
+        out.push(std.path.join(if pair.before == "core.excludesfile" { root } else { std.path.parent(file) ?? root }, pair.after))
+    }
+    out
+}

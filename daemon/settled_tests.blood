@@ -1,0 +1,135 @@
+namespace vitals.daemon
+
+/// Puts a Git that notes each of its starts in `<tmp>/asked` in the place of the one we know.
+priv fn listen_to_git(tmp: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = saves_sh(tmp, """
+        printf '#!/bin/sh\necho "$$*" >> %s/asked\nexec "%s/git" "$$@"\n' "$$PWD" "$$(git --exec-path)" > heard; chmod +x heard; printf %s "$$PWD/heard" > home/git-program
+        """)?
+}
+
+/// Whether Git was started since the last call.
+priv fn was_asked(tmp: str) -> bool needs { std.sys.Fs } {
+    let some = std.sys.Fs.exists("$tmp/asked") ?? true
+    std.sys.Fs.remove("$tmp/asked") ?? ()
+    some
+}
+
+/// Until everything written so far is old enough to be sure of.
+priv fn grow_old() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.Duration { ns: SURE_AFTER_NS + 100_000_000 }) }
+
+test "a turn in a project that did not change starts no Git, and goes on from there as after a full save" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "printf 'built\n*.log\n' > .gitignore; echo mine > a.log; echo secret > key; chmod 600 key")?
+        listen_to_git(tmp.path())?
+        // So young a file could change again without a trace.
+        let first = said(try save_files(home, a, true))
+        assert was_asked(tmp.path()) && said(try save_files(home, a, false)) == first && was_asked(tmp.path())
+        grow_old()
+        assert said(try save_files(home, a, true)) == first && was_asked(tmp.path())
+        for starts in [false, true, false] { assert said(try save_files(home, a, starts)) == first }
+        // What is ignored may change as it likes.
+        let _ = saves_sh(a.dir, "echo more >> a.log")?
+        assert said(try save_files(home, a, true)) == first && !was_asked(tmp.path())
+
+        let _ = saves_sh(a.dir, "echo new > key; echo new > other; chmod 640 other; mkdir built; echo mine > built/tool; echo mine > b.log")?
+        grow_old()
+        let second = said(try save_files(home, a, false))
+        assert was_asked(tmp.path()) && said(try changed_files(home, a, first, second)) == "M\tkey\nA\tother"
+        let _ = was_asked(tmp.path())
+        assert said(try save_files(home, a, true)) == second && !was_asked(tmp.path())
+        // What the turn before had made and a rule ignored is not the work of this one, also when it drops the rule.
+        let _ = saves_sh(a.dir, "rm .gitignore key; echo x > other; chmod 644 other; echo new > built/more")?
+        let third = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, second, third)) == "D\t.gitignore\nD\tkey\nM\tother"
+        let _ = said(try take_back(home, a, second, third, third))
+        // Permissions that Git forgets come back from the save point that no Git made.
+        assert saves_sh(a.dir, "cat key other built/tool a.log b.log; mode key other")? == "new\nnew\nmine\nmine\nmore\nmine\n600\n640"
+    }
+}
+
+priv fn seen_from_outside(s: Saves, left_out: str) -> (str, str) needs { std.sys.Fs } { (look_at_files(s.root, left_out, false).all.text(), s.git_print().text()) }
+
+test "every change that counts for a save point shows without asking Git" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, """
+            printf '*.log\nbuilt\n' > .gitignore; mkdir -p sub/deep built; echo 1 > sub/deep/x; echo 1 > sub/y; echo 1 > built/z; echo 1 > a.log
+            printf '[core]\n\texcludesFile = %s/../ignored\n[include]\n\tpath = more\n' "$$PWD" >> .git/config; git add .; git commit -qm two; git branch other
+            """)?
+        for (change, by_files) in [
+            ("touch -r sub/y ../y; echo 2 > sub/y; touch -r ../y sub/y", true), ("mv sub/y sub/z", true), ("rm sub/deep/x", true), ("echo 3 > sub/new", true), ("mkdir sub/empty", true)
+            ("chmod 755 work", true), ("cp -p work ../w; rm work; cp -p ../w work", true), ("echo 3 > b.log", true), ("rm b.log", true), ("rm -r built", true), ("echo 1 > built", true), ("echo '*.txt' >> .gitignore", true)
+            ("echo '*.tmp' >> .git/info/exclude", false), ("echo '*.bak' > ../ignored", false), ("echo > .git/more", false), ("git add -f a.log", false), ("git commit -qm three", false)
+            ("git gc -q --prune=now", false), ("git checkout -q other -- 2> /dev/null || git symbolic-ref HEAD refs/heads/other", false), ("git config user.name Somebody", false)
+        ] {
+            let _ = said(try save_files(home, a, true))
+            let s = open_saves(home, a)?
+            let left_out = std.sys.Fs.read_text("${s.store}/left-out")?
+            let before = seen_from_outside(s, left_out)
+            assert !before.0.is_empty() && !before.1.is_empty() && seen_from_outside(s, left_out) == before
+            let _ = saves_sh(a.dir, change)?
+            let after = seen_from_outside(s, left_out)
+            if (if by_files { after.0 == before.0 } else { after.1 == before.1 }) {
+                std.sys.Stdio.eprintln("not seen: $change")
+                assert false
+            }
+        }
+    }
+}
+
+test "links, other repositories, folders nobody can read and borrowed stores are left to Git" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = said(try save_files(home, a, true))
+        let s = open_saves(home, a)?
+        for (make, drop) in [("ln -s work link", "rm link"), ("git init -q inner", "rm -rf inner"), ("mkdir shut; chmod 0 shut", "chmod 700 shut; rmdir shut"), ("mkfifo pipe", "rm pipe")] {
+            let _ = saves_sh(a.dir, make)?
+            assert look_at_files(s.root, "", false).all.text().is_empty()
+            let _ = saves_sh(a.dir, drop)?
+            assert !look_at_files(s.root, "", false).all.text().is_empty()
+        }
+        assert !s.git_print().text().is_empty()
+        let _ = saves_sh(a.dir, "echo /nowhere > .git/objects/info/alternates")?
+        assert s.git_print().text().is_empty()
+    }
+}
+
+test "the files outside a project that can change what it ignores are known" {
+    let said = "file:/u/.gitconfig\0core.excludesfile\n/u/.ignored\0file:/u/.gitconfig\0includeif.gitdir:~/work/.path\nwork/git\0file:.git/config\0include.path\n../more\0file:.git/config\0core.excludesfile\nlist\0"
+    assert lists_by("/p", "/u/.config/git/config\n/u/.gitconfig", said) == [
+        "/u/.config/git/config", "/u/.gitconfig", "/u/.config/git/ignore", "/u/.gitconfig", "/u/.ignored", "/u/.gitconfig", "/u/work/git", "/p/.git/config", "/p/.git/../more", "/p/.git/config", "/p/list"
+    ]
+    // An older Git that does not name them: nobody can be sure then.
+    assert lists_by("/p", "", said).is_empty()
+}
+
+test "a store of an older Vitals, a save that was cut off and damaged save points go on" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let store = "$home/agents/a0123456789ab/saves"
+        let a = saves_agent(tmp.path())?
+        let first = said(try save_files(home, a, true))
+        let _ = saves_sh(store, "echo 'ref: refs/heads/main' > HEAD; rm newest settled place left-out-next")?
+        assert said(try save_files(home, a, true)) == first
+        // Killed after Git had taken the new file in, and before that was a save point.
+        let _ = saves_sh(a.dir, "echo new > more; GIT_DIR=$store GIT_WORK_TREE=$$PWD command git add -A")?
+        let second = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, first, second)) == "A\tmore"
+        assert saves_sh(store, "git --git-dir=. rev-parse refs/heads/saves refs/heads/saves^")? == "$second\n$first"
+        let _ = saves_sh(store, "echo broken > index; echo 0123456789012345678901234567890123456789 > refs/heads/saves")?
+        let third = said(try save_files(home, a, true))
+        assert said(try changed_files(home, a, second, third)).is_empty() && said(try save_files(home, a, true)) == third
+    }
+}

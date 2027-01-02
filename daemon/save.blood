@@ -12,7 +12,7 @@ const NEWEST: str = "refs/heads/saves"
 
 /// Our store for one agent, and the project it watches. `index` is a list of files other than the store's own. `program` is
 /// Git itself, see `known_git`.
-priv struct Saves { program: str, store: str, root: str, index: str = "" }
+struct Saves { program: str, store: str, root: str, index: str = "" }
 
 /// Saves every file as it is now and returns the commit that holds them. Unchanged files give the same commit again.
 /// `starts` marks the first save of a turn or an undo. Files that Git ignores at that moment, and other repositories
@@ -20,22 +20,26 @@ priv struct Saves { program: str, store: str, root: str, index: str = "" }
 /// `root` is what `root_of` just said.
 pub fn save_files(home: str, a: vitals.core.Agent, starts: bool, root: str = "") -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let s = open_saves(home, a, root)?
+    let was = s.settled()
+    if s.still_right(was, starts) is .Some(commit) { return commit }
+    std.sys.Fs.remove("${s.store}/settled") ?? ()
     // Left by a Git that was killed. Only one thread at a time works for an agent, so it is nobody's.
     std.sys.Fs.remove("${s.store}/index.lock") ?? ()
-    s.save(starts, false) catch {
+    s.save(was, starts, false) catch {
         CopyError { .. } => {
             // A clean-up of the project's Git can remove what we borrowed. Reading every file again brings it back. The
             // list of files comes from the last save point, so nothing that was saved so far looks deleted.
             std.sys.Fs.remove("${s.store}/index") ?? ()
             // When that is damaged too, this begins anew.
             let _ = s.git(["read-tree", NEWEST]) catch { _ => { std.sys.Fs.remove("${s.store}/$NEWEST") ?? (); "" } }
-            s.save(starts, true)?
+            s.save(was, starts, true)?
         }
     }
 }
 
 /// `again` after a failure: then it reads every file, whatever Git has noted about them.
-priv fn Saves.save(s: Saves, starts: bool, again: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+priv fn Saves.save(s: Saves, was: Settled, starts: bool, again: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let began = clock_in(s.store)
     let (last, last_tree) = s.newest()?
     let list = "${s.store}/left-out"
     // Files the project tracks although a rule ignores them. Also fixed at the start: `git add -f` must not bring in more.
@@ -64,8 +68,9 @@ priv fn Saves.save(s: Saves, starts: bool, again: bool) -> str needs { std.sys.F
     let found = found_by(readable_names(next_of(mut answers)?)?)
     if starts { write_saved(list, "${found.ignored}${found.nested}")? }
     let tree = last_tree.clone()
+    let specs = s.parts_to_save(read_saved(list)?, found)
     if found.changed || again || last.is_empty() {
-        write_saved("${s.store}/what", s.parts_to_save(read_saved(list)?, found))?
+        write_note("${s.store}/what", specs)?
         let _ = s.git(["add", "-A", "--pathspec-from-file=${s.store}/what", "--pathspec-file-nul"])?
         tree = s.git(["write-tree", "--missing-ok"])?
     }
@@ -73,7 +78,7 @@ priv fn Saves.save(s: Saves, starts: bool, again: bool) -> str needs { std.sys.F
     let asks: Vec<std.sys.Command> = []
     // Git trusts what it noted about files that did not change. A clean-up of the project's Git may have removed the
     // versions we borrowed. While the turn runs that only matters for files it changes, so then it is no failure.
-    if starts { asks.append_move([s.command(["rev-list", "--objects", "--quiet", tree.clone()]), s.command(["ls-files", "-z"])]) }
+    if starts { asks.push(s.command(["rev-list", "--objects", "--quiet", tree.clone()])) }
     if is_new {
         let args: Vec<str> = ["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree.clone(), "-m", "Files saved by Vitals"]
         if !last.is_empty() { args.push("-p"); args.push(last.clone()) }
@@ -86,11 +91,7 @@ priv fn Saves.save(s: Saves, starts: bool, again: bool) -> str needs { std.sys.F
     let has_more = starts && tree != head
     if has_more { asks.push(s.command(objects_of(if head.is_empty() { tree.clone() } else { "$tree ^$head" }))) }
     let told = run_beside(asks)
-    let all = ""
-    if starts {
-        let _ = next_of(mut told)?
-        all = readable_names(next_of(mut told)?)?
-    }
+    if starts { let _ = next_of(mut told)? }
     let commit = last.clone()
     let needed = ""
     if is_new {
@@ -102,7 +103,13 @@ priv fn Saves.save(s: Saves, starts: bool, again: bool) -> str needs { std.sys.F
     if has_more { needed.push(next_of(mut told) ?? "") }
     // Only what comes after a clean-up depends on it, so a failure is no reason to stop.
     s.own(needed) ?? ()
-    if starts { s.note_modes(commit, all)? }
+    // What this turn may not touch, although no rule ignores it now, is not in the save point.
+    let is_whole = specs == "."
+    if starts || is_whole {
+        let files = look_at_files(s.root, "${found.ignored}${found.nested}", starts)
+        if starts { s.note_modes(commit, files.modes)? }
+        if is_whole { s.settle(was, starts, began, commit, found.ignored, files) }
+    }
     commit
 }
 
@@ -121,7 +128,7 @@ priv fn Saves.newest(s: Saves) -> (str, str) needs { std.sys.Fs, std.sys.Process
 /// What `git update-ref` does, without the time it takes to start. Git itself has to do it where it keeps its branches in another way.
 priv fn Saves.set_newest(s: Saves, commit: str, tree: str) needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     if (try std.sys.Fs.write_atomic("${s.store}/$NEWEST", std.bytes.of_str("$commit\n"))).is_err() { let _ = s.git(["update-ref", NEWEST, commit.clone()])? }
-    write_saved("${s.store}/newest", "$commit $tree") ?? ()
+    write_note("${s.store}/newest", "$commit $tree") ?? ()
 }
 
 /// What `git add` is to look at: everything but the files in `left_out` and other repositories.
@@ -205,7 +212,7 @@ priv fn Saves.missing(s: Saves, ids: str, env: Vec<str>) -> (str, str) needs { s
 /// Runs Git with `text` as its input, from a file: thousands of names do not fit on a command line.
 priv fn Saves.feed(s: Saves, env: Vec<str>, args: Vec<str>, text: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let input = "${s.store}/input"
-    write_saved(input, text)?
+    write_note(input, text)?
     let git = s.command(args)
     let cmd = std.sys.command("/bin/sh")
     cmd.args = ["-c", "exec /usr/bin/env \"$$@\" < \"$$0\"", input]
@@ -384,7 +391,7 @@ priv fn is_hex12(text: str) -> bool {
 
 /// Makes a folder that only its owner can open, whatever the umask is, and closes one of ours that others can open. A
 /// link is left alone. `false` when something had that name already.
-priv fn private_dir(path: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+fn private_dir(path: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let made = try std.sys.Fs.create_dir_mode(path, 448) // 0700
     if made is .Err(e) && !(e.kind is .Exists) { fail unsaved(e) }
     let info = std.sys.Fs.lstat(path) catch { e => fail unsaved(e) }
@@ -409,35 +416,26 @@ pub fn turn_start(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs } {
     std.sys.Fs.read_text("${vitals.core.agent_dir(home, a.id)}/saves/turn") ?? ""
 }
 
-pub fn project_root(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } { root_by("git", dir)? }
-
-/// The top folder as Git says it. The project's own settings can call any folder that, even somebody's whole home, so it has to be the
-/// nearest one from `dir` up that has a `.git`.
-priv fn root_by(program: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let at = std.sys.Fs.resolve(dir) ?? fail CopyError { message: "$dir is gone" }
-    // Before Git is asked: most folders without a project are known by this alone.
-    while !vitals.core.has_git(at) { at = std.path.parent(at) ?? fail CopyError { message: "$dir is not in a Git project" } }
-    let root = git_from(program, dir, ["rev-parse", "--show-toplevel"]) catch { CopyError { .. } => fail CopyError { message: "$dir is not in a Git project" } }
-    // Not by name: a Mac takes `Work` and `work` for the same folder.
-    let same = if (try std.sys.Fs.stat(at)) is .Ok(a) && (try std.sys.Fs.stat(root)) is .Ok(b) { a.file_id() == b.file_id() } else { false }
-    if !same { fail CopyError { message: "The Git settings of this project name another folder as its top: $root" } }
-    root
+pub fn project_root(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    let top = top_at(dir)?
+    top_by(top, dir, git(dir, ["rev-parse", "--show-toplevel"]) ?? "")?
 }
 
-/// Git itself. On a Mac `/usr/bin/git` only looks for it, which takes longer than most of what a turn asks. Empty before the first look.
-priv fn known_git(home: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$home/git-program") ?? "" }
+/// The nearest folder from `dir` up that has a `.git`. Most folders without a project are known by this alone.
+fn top_at(dir: str) -> str needs { std.sys.Fs } fails { CopyError } {
+    let at = std.sys.Fs.resolve(dir) ?? fail CopyError { message: "$dir is gone" }
+    while !vitals.core.has_git(at) { at = std.path.parent(at) ?? fail CopyError { message: "$dir is not in a Git project" } }
+    at
+}
 
-/// The top folder of the agent's project, see `root_by`. An update can take away the Git we know, or leave one that does not start. Then it
-/// does not answer this either, and is looked up again.
-pub fn root_of(home: str, a: vitals.core.Agent) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
-    let known = known_git(home)
-    let root = if known.is_empty() { "" } else { root_by(known, a.dir) ?? "" }
-    if !root.is_empty() { return root }
-    root = project_root(a.dir)?
-    let program = "${git(root, ["--exec-path"])?}/git"
-    if (git_from(program, root, ["--version"]) ?? "").is_empty() { program = "git" }
-    std.sys.Fs.write_atomic("$home/git-program", std.bytes.of_str(program)) ?? ()
-    root
+/// The top folder as Git says it, in `root`. The project's own settings can call any folder that, even somebody's whole home, so it has to be
+/// `top`, which is what `top_at` said.
+fn top_by(top: str, dir: str, root: str) -> str needs { std.sys.Fs } fails { CopyError } {
+    if root.is_empty() { fail CopyError { message: "$dir is not in a Git project" } }
+    // Not by name: a Mac takes `Work` and `work` for the same folder.
+    let same = if (try std.sys.Fs.stat(top)) is .Ok(a) && (try std.sys.Fs.stat(root)) is .Ok(b) { a.file_id() == b.file_id() } else { false }
+    if !same { fail CopyError { message: "The Git settings of this project name another folder as its top: $root" } }
+    root.clone()
 }
 
 /// The store for what only compares save points, so nobody needs to ask whose folder this is now.
@@ -474,7 +472,7 @@ priv fn open_saves(home: str, a: vitals.core.Agent, root: str = "") -> Saves nee
     // What the project's own store already holds is not stored twice, except what `Saves.own` copies to `kept`.
     write_saved("${s.store}/objects/info/alternates", "../kept\n$objects\n")?
     std.sys.Fs.make_dir_all("${s.store}/kept/pack") catch { e => fail unsaved(e) }
-    write_saved("${s.store}/newest", "none")?
+    write_note("${s.store}/newest", "none")?
     write_saved("${s.store}/ready", s.root)?
     s
 }
@@ -491,16 +489,9 @@ priv fn Saves.differ(s: Saves, from: str, to: str) -> Vec<str> needs { std.sys.P
     out
 }
 
-/// Notes those of `files` whose permissions Git would forget.
-priv fn Saves.note_modes(s: Saves, commit: str, files: str) needs { std.sys.Fs } fails { CopyError } {
-    let odd = ""
-    for path in files.split("\0") {
-        if path.is_empty() { continue }
-        let info = std.sys.Fs.lstat("${s.root}/$path") ?? continue
-        let mode = info.mode & 0o777
-        if info.kind is .File && mode != 0o644 && mode != 0o755 { odd.push("${mode >> 6 & 7}${mode >> 3 & 7}${mode & 7}\0$path\0") }
-    }
-    if !odd.is_empty() { write_saved("${s.store}/modes-$commit", odd)? }
+/// Notes the permissions that Git would forget, see `Files.modes`.
+fn Saves.note_modes(s: Saves, commit: str, modes: str) needs { std.sys.Fs } fails { CopyError } {
+    if !modes.is_empty() { write_saved("${s.store}/modes-$commit", modes)? }
 }
 
 /// What `git status` found: ignored files, other repositories inside this one, and whether anything else differs from the newest save point.
@@ -538,8 +529,15 @@ priv fn Saves.command(s: Saves, args: Vec<str>) -> std.sys.Command {
     quiet_git(env, s.program, ["-c", "core.quotePath=false", "-C", s.root.clone()], args)
 }
 
-priv fn write_saved(path: str, text: str) needs { std.sys.Fs } fails { CopyError } {
-    std.sys.Fs.write(path, std.bytes.of_str(text)) catch { e => fail unsaved(e) }
+/// For what an undo depends on. After a loss of power it is there if `saves/turn` is, which is written later in the same way.
+fn write_saved(path: str, text: str) needs { std.sys.Fs } fails { CopyError } {
+    if (std.sys.Fs.read_text(path) ?? "-") == text { return }
+    std.sys.Fs.write_durable(path, std.bytes.of_str(text), .Ordered) catch { e => fail unsaved(e) }
+}
+
+/// For what is made again when it is lost. To wait for the disk takes longer than a start of Git.
+fn write_note(path: str, text: str) needs { std.sys.Fs } fails { CopyError } {
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(text)) catch { e => fail unsaved(e) }
 }
 
 priv fn read_saved(path: str) -> str needs { std.sys.Fs } fails { CopyError } {

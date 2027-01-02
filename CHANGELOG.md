@@ -5,6 +5,7 @@ What changed for people who use Vitals, the newest version first. In Vitals: `/c
 ## Unreleased
 
 - A new file in a folder that held only ignored files is now part of what a turn changed: you see it, `/undo` removes it and a review looks at it.
+- In a Git project answers begin sooner and use less of your computer, most of all in large projects and when a message changes no files.
 
 ## 0.1.2 (2027-01-01)
 
