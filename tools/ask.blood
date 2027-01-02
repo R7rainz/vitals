@@ -10,10 +10,10 @@ const ASKS: Vec<str> = ["write_file", "edit_file", "run_command"]
 const LOOK_NS: i64 = 500_000_000
 
 @derive(std.Json)
-priv struct Step { tool: str, input: str }
+priv struct Step { tool: str, input: str, call: str }
 
 @derive(std.Json, Copy)
-priv struct Asked { question: u64 }
+priv struct Asked { question: u64, yes: bool = false }
 
 @derive(std.Json)
 priv struct StepAnswer { waits: bool, yes: bool = false, said: str = "" }
@@ -31,23 +31,25 @@ pub fn run_ask(name: str, input: str, caller: Caller) -> Option<ToolOutput> need
     let v = std.json.Value.parse(input) ?? std.json.Value.Null
     let tool = if v.get_view("tool_name") is .Some(t) { t.as_str() ?? "" } else { "" }
     let given = if v.get_view("input") is .Some(i) { i.encode() } else { "" }
-    let no = if tool.is_empty() || given.is_empty() { "Vitals does not understand this step, so it did not run" } else { refusal(tool, given, caller) }
+    let call = if v.get_view("tool_use_id") is .Some(id) { id.as_str() ?? "" } else { "" }
+    let no = if tool.is_empty() || given.is_empty() { "Vitals does not understand this step, so it did not run" } else { refusal(tool, given, call, caller) }
     .Some(ToolOutput.good(if no.is_empty() { "{\"behavior\":\"allow\",\"updatedInput\":$given}" } else { "{\"behavior\":\"deny\",\"message\":${std.json.encode(no)}}" }))
 }
 
 /// Why this step of ours may not run. `.None` when it may, or when it changes nothing.
 priv fn asked_no(changes: bool, name: str, input: str, caller: Caller) -> Option<ToolOutput> needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
     if caller.mode != vitals.core.ASK || !changes { return .None }
-    let no = refusal(name, input, caller)
+    // A tool of ours does not know the id of its step.
+    let no = refusal(name, input, "", caller)
     if no.is_empty() { .None } else { .Some(ToolOutput { ok: false, text: no, refused: true }) }
 }
 
 /// Asks, and waits for the answer. Empty when it is a yes.
-priv fn refusal(tool: str, input: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
+priv fn refusal(tool: str, input: str, call: str, caller: Caller) -> str needs { http.Client, std.sys.Random, std.sys.Fs, std.sys.Clock } {
     let path = "/api/agents/${caller.agent}/step"
     let question: u64 = 0
     while question == 0 {
-        let told = post(caller, path, std.json.encode(Step { tool: tool.clone(), input: input.clone() })) catch {
+        let told = post(caller, path, std.json.encode(Step { tool: tool.clone(), input: input.clone(), call: call.clone() })) catch {
             DaemonError { message, status } => {
                 // Another step of the same turn is being asked about. One after the other.
                 if status != 409 { return message }
@@ -55,7 +57,9 @@ priv fn refusal(tool: str, input: str, caller: Caller) -> str needs { http.Clien
                 continue
             }
         }
-        question = (std.json.decode<Asked>(told) ?? return "Vitals did not ask the person, so this did not run").question
+        let asked = std.json.decode<Asked>(told) ?? return "Vitals did not ask the person, so this did not run"
+        if asked.yes { return "" }
+        question = asked.question
     }
     loop {
         std.sys.Clock.sleep(std.time.Duration { ns: LOOK_NS })

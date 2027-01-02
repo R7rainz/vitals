@@ -1,0 +1,57 @@
+namespace vitals.tui
+
+priv fn step(seq: u64, kind: str, call: str) -> vitals.core.Event { vitals.core.Event { call: call.clone(), tool: "Bash", detail: r#"{"command":"npm test"}"#, ..ev(seq, kind, "npm test") } }
+
+priv fn asks_for(all: bool) -> vitals.core.Event {
+    let kind = if all { r#"{"number":0,"kind":"command","what":"npm test","seal":""}"# } else { "null" }
+    vitals.core.Event { why: vitals.core.STEP, detail: "{\"tool\":\"Bash\",\"input\":\"{}\",\"call\":\"c1\",\"all\":$kind}", ..ev(3, "need", "Run this command?\n\nCommand: npm test") }
+}
+
+test "a step that went on by a yes for its kind says so, whichever news comes first" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "hi"), step(2, "tool", "c1"), ev(3, "say", "Next"), vitals.core.Event { call: "c1", ..ev(4, "by_yes", "") }, vitals.core.Event { call: "c2", ..ev(5, "by_yes", "") }, step(6, "tool", "c2"), step(7, "tool", "c3")])
+    let marks = [i.by_yes for i in s.items if i.kind is .Step]
+    assert marks == [true, true, false] && s.by_yes.is_empty()
+    // A copy of the chat has it too.
+    let app = writing_to("c")
+    app.reader.story = s
+    assert app.whole_chat().contains("npm test (by your yes)\n\nNext\n\n- Bash npm test (by your yes)\n\n- Bash npm test")
+}
+
+test "an answered question says that the yes was for all of its kind" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "hi"), step(2, "tool", "c1"), asks_for(true), vitals.core.Event { call: "3", detail: "{}", ..ev(4, "answer", "all") }])
+    assert [i.answer_row() for i in s.items if i.kind is .Question][0].starts_with("You said yes to all of this kind: Run this command?")
+}
+
+priv fn ours(seq: u64) -> vitals.core.Event { vitals.core.Event { call: "c$seq", tool: "mcp__vitals__use_tool", detail: "{}", ..ev(seq, "tool", "") } }
+
+priv fn by_it(seq: u64) -> vitals.core.Event { vitals.core.Event { tool: "use_tool", ..ev(seq, "by_yes", "") } }
+
+test "a tool of ours does not know the id of its step, so it is the oldest one that still runs" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "hi"), ours(2), vitals.core.Event { call: "c2", ..ev(3, "result", "") }, ours(4), ours(5), by_it(6), vitals.core.Event { call: "c4", ..ev(7, "result", "") }, vitals.core.Event { call: "c5", ..ev(8, "result", "") }, by_it(9), ours(10), ours(11)])
+    assert [i.by_yes for i in s.items if i.kind is .Step] == [false, true, false, true, false]
+}
+
+test "a yes for the kind counts only where the question offers one" {
+    for offers in [true, false] {
+        let app = writing_to("c")
+        app.agents[app.find("c") ?? 0].state = "needs_you"
+        let _ = app.reader.story.fill([ev(1, "user", "hi"), step(2, "tool", "c1"), asks_for(offers)])
+        assert app.offers_all() == offers && app.answers_yes(" All ") == offers && app.answers_yes("yes") && !app.answers_yes("all of it")
+    }
+}
+
+test "what holds stands under the box and in /yes, and one press takes it back" {
+    let app = writing_to("c")
+    assert app.given_tag() == "" && app.offer_given("/yes ", "")[0].text == "none"
+    app.agents[app.find("c") ?? 0].given = [vitals.core.Given { number: 7, kind: "command", what: "npm\n\u{1b}test" }, vitals.core.Given { number: 9, kind: "files", what: "/work" }]
+    assert picture(mut app, 100, false).contains("yes to 2 kinds")
+    press(mut app, "/yes ")
+    let rows = app.offered()
+    assert [r.text.clone() for r in rows] == ["npm \\u{1b}test", "changes of files", "all of them"]
+    app.calls.clear()
+    enter(mut app)
+    assert app.calls.contains(Call.EndYes { id: "c", number: 7 })
+}

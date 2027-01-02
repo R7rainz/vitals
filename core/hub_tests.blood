@@ -223,3 +223,18 @@ test "a helper that waits is ready once, when all it waits for are done, or cann
         }
     }
 }
+
+test "after Stop was pressed no step goes on by a yes for its kind" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { Hub.Live(tmp.path(), []) } {
+            Hub.add(Agent { id: "a", name: "A", dir: "/", mode: ASK, given: [Given { number: 4, kind: "command", what: "make" }] })?
+            let _ = Hub.record(Event { kind: "user", agent: "a", why: "you" })?
+            let goes = Event { kind: "by_yes", agent: "a", detail: "4" }
+            assert Hub.record(goes)? is .Some(_)
+            Hub.ask_stop("a")
+            assert Hub.record(goes)? is .None
+        }
+    }
+}

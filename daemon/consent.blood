@@ -19,7 +19,11 @@ pub struct Wish {
 
 /// The answer to a wish that waits for the person.
 @derive(std.Json)
-pub struct Asked { pub question: u64 }
+pub struct Asked {
+    pub question: u64
+    /// There was no need to: the person said yes to all of this kind.
+    pub yes: bool = false
+}
 
 pub fn only_for_the_person(me: vitals.core.Agent, what: str) fails { No } {
     if !me.parent.is_empty() { fail No { status: 403, message: "A helper cannot change $what. If the person asked for it, tell your lead" } }
@@ -61,6 +65,8 @@ pub fn offer_plan(id: str, plan: str) needs { vitals.core.Hub, Notices, http.Sse
 }
 
 const YES: Vec<str> = ["yes", "yes.", "y", "ok"]
+/// A yes to the step and to every other of its kind, see kinds.blood.
+const ALL: str = "all"
 
 /// Does what the person was asked about, when `text` is a yes to it. `question` is the number of the question they saw, 0 when
 /// they named none, and `shown` the mode. `false` when this is an ordinary prompt.
@@ -70,9 +76,12 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64, shown: str = 
     if question > 0 && question != chat.question { fail No { status: 409, message: "That question is no longer open. Look at what ${chat.name} asks now, then answer again" } }
     if chat.asks_step {
         // Whatever is no yes is a no, with a reason. The turn that waits hears it, so this is no prompt.
-        let yes = YES.contains(std.text.ascii_lower_str(text).trim())
+        let word = std.text.ascii_lower_str(text).trim().clone()
+        let yes = word == ALL || YES.contains(word)
         if yes && question == 0 { fail No { status: 409, message: "A yes has to name its question, which is number ${chat.question}" } }
-        must_save(vitals.core.Event { kind: "answer", agent: chat.id.clone(), why: "you", text: text.clone(), call: "${chat.question}", ok: yes })?
+        // As it was when they were asked, because that is what they read.
+        let kind = if word == ALL { std.json.encode(vitals.core.Given { number: chat.question, ..asked_kind(chat) ?? fail No { status: 409, message: "This step needs a yes of its own. Answer yes, or say what to do instead" } }) } else { "" }
+        must_save(vitals.core.Event { kind: "answer", agent: chat.id.clone(), why: "you", text: text.clone(), call: "${chat.question}", ok: yes, detail: kind })?
         Queue.goes_on(chat.id)
         return true
     }
@@ -109,6 +118,12 @@ pub fn answered(chat: vitals.core.Agent, text: str, question: u64, shown: str = 
 priv fn open_question(chat: vitals.core.Agent) -> Option<vitals.core.Event> needs { vitals.core.Hub, std.sys.Fs } {
     let found = vitals.core.read_events(vitals.core.Hub.home(), chat.id, chat.question - 1, chat.question + 1, 1) ?? []
     found.find({ e => e.kind == "need" && e.seq == chat.question })
+}
+
+/// The kind that the open question before a step offers.
+priv fn asked_kind(chat: vitals.core.Agent) -> Option<vitals.core.Given> needs { vitals.core.Hub, std.sys.Fs } {
+    let e = open_question(chat) ?? return .None
+    (std.json.decode<NextStep>(e.detail) ?? return .None).all.clone()
 }
 
 /// `.None` for a question of the agent's own.

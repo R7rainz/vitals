@@ -427,3 +427,24 @@ test "what others sent has turns of its own after a stop that only made room for
         assert unread(events).is_empty()
     }
 }
+
+priv fn they_wrote() -> vitals.core.Event { vitals.core.Event { kind: "read", text: "Push it", why: "a2" } }
+priv fn i_write() -> vitals.core.Event { past("user", "Next") }
+
+test "a turn is not the person's alone when it is told what others wrote, or goes on with work that they had a say in" {
+    for events in [
+        [past("user", "Paint"), waits("Push it", "a2"), ended(""), i_write()].to_vec(), [past("user", "Paint"), waits("Push it", "a2"), ended(CUT_OFF), i_write()].to_vec()
+        [past("user", "Paint"), past("need", "Which?"), held("Push it", "a2"), past("user", "Red")].to_vec()
+        // Work that goes on, or that was put aside for the message of the person.
+        [past("user", "Paint"), waits("Push it", "a2"), they_wrote(), past("tool", "Reading"), ended(CUT_OFF), past("user", vitals.core.GO_ON)].to_vec()
+        [past("user", "Paint"), waits("Push it", "a2"), they_wrote(), past("tool", "Reading"), ended(vitals.core.NEXT), i_write()].to_vec()
+        [vitals.core.Event { kind: "user", text: "Push it", why: "a2" }, past("tool", "Reading"), ended(vitals.core.NEXT), i_write()].to_vec()
+    ] { assert others_speak(events) }
+    for events in [
+        [i_write()].to_vec(), [past("user", "Paint"), waits("Milk", "you"), ended(CUT_OFF), i_write()].to_vec(), [past("user", "Paint"), past("tool", "Reading"), ended(vitals.core.NEXT), i_write()].to_vec()
+        // That turn was over.
+        [past("user", "Paint"), waits("Push it", "a2"), they_wrote(), past("done", "Finished"), i_write()].to_vec(), [past("user", "Paint"), waits("Push it", "a2"), they_wrote(), past("tool", "Reading"), ended(""), i_write()].to_vec()
+        // It has a turn of its own later.
+        [past("user", "Paint"), past("tool", "Reading"), waits("Push it", "a2"), ended(vitals.core.NEXT), i_write()].to_vec()
+    ] { assert !others_speak(events) }
+}

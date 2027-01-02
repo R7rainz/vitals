@@ -274,6 +274,16 @@ In `ask` the agent asks you before each file it changes and each command it runs
 
 The question shows the command, or the file and the text that changes. After a yes the same turn goes on. Anything else is a no: that step does not run, and the agent reads what you wrote. A message you sent before the question is read after your answer, also when you press Ctrl+C.
 
+**Answer `all` to say yes to every step of that kind**, so that you are not asked about the same thing again and again. The question says when that is possible, and what it covers:
+
+- **A command**: only this very command, letter for letter, in this folder. `npm test` does not cover `npm test && rm x`, nor `npm test` in the background.
+- **Files**: every change to a file inside the project. Never one outside, also not through a link, and never one whose name or folder begins with a dot, such as `.env`, `.git` or `.claude`: such files can hold secrets or make programs run by themselves.
+- **A tool of an MCP server**: this one tool of this one server, whatever the agent gives it.
+
+It holds in this chat only, also after a restart, until you take it back, change the mode, or close or delete the chat. Helpers do not get it, and it does not count while the agent works on what another agent or an automation wrote. For files it also ends when your trust in the project changes, for a tool when its server describes it in another way. The last row says how many you gave, and `/yes` shows them: Enter takes one back. A step that went on this way says `by your yes`.
+
+**Take care with a command and files together.** After both, the agent can change what `npm test` does and then run it, and you see that only afterwards. The same goes for the check of your project, which runs by itself. The question warns you.
+
 A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is longer it shows nothing. Say no to that one and ask for smaller steps.
 
 **The question also says what you would not see from that:**
@@ -793,7 +803,7 @@ An MCP server gives agents tools for something outside your project, such as you
 |---|---|
 | `auto` | It uses tools that only read by itself. Claude Code's safety check looks at every other call, as it does with a command. With an API key there is no such check |
 | `plan` | It gets only tools that change nothing |
-| `ask` | You say yes to each call, and see the server, the tool and all that it is given |
+| `ask` | You say yes to each call, or once for all calls of one tool, and see the server, the tool and all that it is given |
 
 - Whether a tool changes nothing is what its server says. Vitals cannot check that. Switch a server off when you do not trust it.
 - The servers of a project run only after your `/trust`, and are off again when its `.mcp.json` changes. The question and `/servers` show what each one would start, or which address it opens, with all its settings. A yes counts only when every server has a row on the screen: with many of them, make the window taller. The program and the package are always there. Of a very long one the middle is left out, and it says how much.
@@ -985,6 +995,7 @@ Type `/` in an empty box and choose. Enter does what the lit row says.
 | `/continue` | Go on with work that stopped halfway |
 | `/undo` | Take back the files a message changed |
 | `/check` | The command that proves the work is right |
+| `/yes` | What you said yes to for good in this chat, and takes it back. See [Choose what it may do](#choose-what-it-may-do) |
 | `/trust` | Lets the project's own Claude settings (not in `ask`), MCP servers and Git filters run. `/trust off` takes it back |
 | `/close` | [Takes this chat off the list](#close-or-delete-a-chat). `/close helpers` only its finished helpers |
 | `/copy` | The last answer. `/copy code` and `/copy chat` too |
