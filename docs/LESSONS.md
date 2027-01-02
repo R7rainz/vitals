@@ -161,6 +161,8 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   believe `--show-toplevel` alone: the project can name any folder there.
 - **One tracked file in an ignored folder ended every save point.** Git lists such a folder as one name until its index
   holds a file from it, then file by file, and refuses to exclude what it ignores anyway. Fill the index first, then list.
+- **An undo stopped in the middle, with files gone that come later in the alphabet.** `git apply` takes the old files away first, and then finds an ignored
+  folder in the place of one. In a folder where nobody may write it even says that all went well. Look at the places before it starts (`Saves.blocked`).
 - **Whether a turn could be undone after `git gc` depended on timing.** `git write-tree` does not look for versions of files
   it thinks are unchanged, so what the clean-up had removed was missed only later. Check with `git rev-list --objects`.
 - **The daemon tests failed in 2 of 5 runs on a busy Mac.** They gave up after 10 seconds, and the computer had paused them

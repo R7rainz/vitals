@@ -3151,7 +3151,7 @@ out(type="result", is_error=False, result="Done")
         self.assertEqual((self.read(f"{repo}/ports")[0], os.stat(f"{repo}/ports").st_mode & 0o777), ("1", 0o600))
         self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": 2**64 - 1})[0], 422)
 
-    def test_a_half_done_undo_says_so_and_can_be_returned_from(self):
+    def test_an_undo_where_nobody_may_write_changes_nothing_and_says_so(self):
         repo, _ = self.project()
         for folder in ("a", "z"):
             os.mkdir(f"{repo}/{folder}")
@@ -3162,11 +3162,13 @@ out(type="result", is_error=False, result="Done")
         os.chmod(f"{repo}/z", 0o500)
         try:
             self.call("POST", f"/api/agents/{id}/undo", {"seq": self.events(id, "changed")[0]["seq"]})
-            self.assertIn("Not everything could be put back", self.wait(id, "failed")["doing"])
+            self.assertIn("may not write in these folders: z", self.wait(id, "failed")["doing"])
         finally:
             os.chmod(f"{repo}/z", 0o700)
-        moved = [f for f in "az" if self.read(f"{repo}/{f}/f") == "old\n"]
-        self.assertEqual(len(self.events(id, "changed")), 1 + bool(moved))
+        self.assertEqual(([self.read(f"{repo}/{f}/f") for f in "az"], len(self.events(id, "changed"))), (["new\n"] * 2, 1))
+        self.call("POST", f"/api/agents/{id}/undo", {"seq": self.events(id, "changed")[0]["seq"]})
+        self.wait(id, "idle")
+        self.assertEqual([self.read(f"{repo}/{f}/f") for f in "az"], ["old\n"] * 2)
 
     def test_an_agent_cannot_pick_the_check_for_its_own_work(self):
         repo, _ = self.project()

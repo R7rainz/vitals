@@ -339,6 +339,60 @@ test "an undo leaves alone what is in an ignored folder that took the place of a
     }
 }
 
+test "an undo that could not be whole changes nothing and says what is in its way" {
+    provide { std.sys.Host } {
+        // What the turn does beside changing `work` and `z`, the words that name the trouble, and what the person does about it.
+        let cases = [
+            ("rm in/tool; mkdir in/tool; echo mine > in/tool/mine", "what is in them: in/tool. Move", "mv in/tool ../moved")
+            ("rm in/tool; mkdir -p in/tool/empty", "what is in them: in/tool. Move", "rmdir in/tool/empty")
+            ("rm in/tool; mkdir in/tool; git init -q in/tool/other", "what is in them: in/tool. Move", "mv in/tool ../moved")
+            ("rm -r built; echo /built > .gitignore; git rm -rq --cached built; echo mine > built", "what is in them: built. Move", "mv built ../moved")
+            ("echo two > in/x; chmod 555 in", "may not write in these folders: in. Allow", "chmod 755 in")
+            ("echo new > in/new; chmod 555 in", "may not write in these folders: in. Allow", "chmod 755 in")
+        ]
+        for (change, trouble, cure) in cases {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = "${tmp.path()}/home"
+            let a = saves_agent(tmp.path())?
+            let _ = saves_sh(a.dir, "echo tool/ > .gitignore; mkdir -p in built/deep; echo one | tee in/tool in/x z built/deep/x > built/x; git add .; git commit -qm two")?
+            let before = said(try save_files(home, a, true))
+            let all = "cat work z in/tool in/x built/x built/deep/x; [ ! -e in/new ]"
+            let old = saves_sh(a.dir, all)?
+            let _ = saves_sh(a.dir, "echo two | tee work > z; $change")?
+            let after = said(try save_files(home, a, false))
+            let tried = try take_back(home, a, before, after, after)
+            let why = if tried is .Err(e) { e.message.clone() } else { "" }
+            assert why.starts_with("Nothing was undone, because ") && why.contains(trouble)
+            assert said(try save_files(home, a, false)) == after
+            assert !std.sys.Fs.exists("$home/undone")?
+            let _ = saves_sh(a.dir, cure)?
+            let _ = said(try take_back(home, a, before, after, after))
+            assert saves_sh(a.dir, all)? == old
+        }
+    }
+}
+
+test "an undo asks about every folder, also when there are more than it asks one program about" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let all = "for i in $$(seq ${ASKED_AT_ONCE * 2 + 1})"
+        let _ = saves_sh(a.dir, "$all; do mkdir d$$i; echo one > d$$i/f; done; git add .; git commit -qm two")?
+        let before = said(try save_files(home, a, true))
+        let (first, last) = ("d1", "d${ASKED_AT_ONCE * 2 + 1}")
+        let _ = saves_sh(a.dir, "$all; do echo two > d$$i/f; done; chmod 555 $first d${ASKED_AT_ONCE + 1} $last")?
+        let after = said(try save_files(home, a, false))
+        let tried = try take_back(home, a, before, after, after)
+        let _ = saves_sh(a.dir, "chmod 755 d*")?
+        let why = if tried is .Err(e) { e.message.clone() } else { "" }
+        for folder in [first, "d${ASKED_AT_ONCE + 1}", last] { assert why.contains(folder) }
+        assert saves_sh(a.dir, "cat d*/f | sort -u")? == "two"
+    }
+}
+
 test "permissions come back also when the disk spells a name in another way than Git" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?
