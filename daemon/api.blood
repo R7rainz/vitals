@@ -68,6 +68,7 @@ const R_SHORTEN: u32 = 66
 const R_APP: u32 = 67
 const R_LATER: u32 = 68
 const R_TAKE_BACK: u32 = 69
+const R_YES_BACK: u32 = 70
 
 /// Most events returned at once.
 const MAX_EVENTS: u64 = 2000
@@ -172,6 +173,7 @@ fn add_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
     b.add(.Post, "/api/agents/{id}/step", R_STEP)?
     b.add(.Get, "/api/agents/{id}/step", R_STEP_ANSWER)?
     b.add(.Get, "/api/agents/{id}/waits", R_WAITS)?
+    b.add(.Delete, "/api/agents/{id}/yes/{number}", R_YES_BACK)?
     b.add(.Post, "/api/agents/{id}/stop", R_STOP)?
     b.add(.Get, "/api/agents/{id}/check", R_CHECK)?
     b.add(.Post, "/api/agents/{id}/check", R_CHECK_SET)?
@@ -279,7 +281,7 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
         R_ELSEWHERE | R_TAKE_OVER | R_FACTS => elsewhere(meta.route_id, req, places)
         R_SERVERS | R_SERVER_SWITCH => servers_view(req, lists, meta.route_id == R_SERVER_SWITCH)
         R_DELETED | R_BRING_BACK | R_DELETE_FOR_GOOD => deleted(meta.route_id, req.param(0) ?? "")
-        R_EVENTS | R_PROMPT | R_LATER | R_TAKE_BACK | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_SHORTEN | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
+        R_EVENTS | R_PROMPT | R_LATER | R_TAKE_BACK | R_NEED | R_PLAN | R_STEP | R_STEP_ANSWER | R_WAITS | R_YES_BACK | R_STOP | R_DELETE | R_CHECK | R_CHECK_SET | R_TRUST | R_TRUST_SET | R_UNDO | R_SHORTEN | R_REVIEW | R_CONTINUE | R_SETUP | R_SHOW | R_CLOSE_CHAT | R_OPEN_CHAT | R_SERVER_NEED | R_RUN | R_RUN_END => {
             let .Some(agent) = vitals.core.Hub.find(req.param(0) ?? "") else { return problem(404, "There is no such agent") }
             match meta.route_id {
                 R_EVENTS => events(req, agent.id)
@@ -294,7 +296,11 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 R_NEED => need(req, agent)
                 R_STEP => {
                     let ask = req.json<NextStep>() catch { http.Answered { .. } => return problem(422, "The request is not in the expected form") }
-                    http.Response.json(202, ask_step(agent, ask) catch { No { status, message } => return problem(status, message) })
+                    http.Response.json(202, ask_step(agent, ask, user, lists) catch { No { status, message } => return problem(status, message) })
+                }
+                R_YES_BACK => {
+                    take_yes_back(agent, std.num.parse_u64(req.param(1) ?? "") ?? return problem(422, "Which yes? Name its number, or 0 for all")) catch { No { status, message } => return problem(status, message) }
+                    current(agent.id)
                 }
                 R_STEP_ANSWER => http.Response.json(200, step_answer(agent, std.num.parse_u64(std.url.query_param(std.bytes.to_str(req.query()) ?? "", "question") ?? "") ?? 0))
                 R_PLAN => {
@@ -323,7 +329,10 @@ priv fn answer(meta: http.RequestMeta, req: http.Request, slots: u64, user: str,
                 R_TRUST | R_TRUST_SET => {
                     let done = trust(meta.route_id, req, agent, lists)
                     // Those of the project run no longer when it was a no, and any other starts again when it is needed.
-                    if meta.route_id == R_TRUST_SET && !vitals.core.trust_of(vitals.core.Hub.home(), agent.dir).on { Keepers.end("", agent.dir) }
+                    if meta.route_id == R_TRUST_SET && !vitals.core.trust_of(vitals.core.Hub.home(), agent.dir).on {
+                        Keepers.end("", agent.dir)
+                        end_yes_to_files(agent.dir)
+                    }
                     done
                 }
                 R_SERVER_NEED => need_server(req, agent)

@@ -15,6 +15,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - `@` in a message finds files and folders of the project while you type: `look at @appbl`. Enter puts the name in, Tab looks into a folder. What Git ignores is left out.
 - `!git status` runs a command yourself, at once, in the folder of the chat. You see what it prints, and the agent knows it with your next message. `Ctrl+C` ends it. It is one line with no blank after the `!`, and the last row says so before you press Enter. An error that you paste stays a message.
 - `/compact` makes a long conversation short: the agent goes on from a summary, and each message costs less again. Your chat stays whole on the screen. Say what matters with it: `/compact keep the numbers`. If it goes wrong or you stop it, the agent still knows everything.
+- In `ask`, answer `all` to say yes to every step of that kind in this chat: the very same command, changes to files in the project, or one tool of an MCP server. The question says what it covers. `/yes` shows what you gave and takes it back.
 - `/theme` shows all ready colours on the whole app while you choose. Well-known ones are there now: `tokyonight`, `gruvchad`, `gruvbox`, `catppuccin`, `dracula`, `nord`, `onedark`, `rosepine`, `kanagawa` and `solarized`.
 - You see what an agent is at: whether it waits for the model, thinks, writes, prepares a command or runs one, and for how long. Before, it said "Thinking" also while nobody answered. When the model does not answer, it says so, why, and when the next try comes. When it is quiet for long, it says whether it is still running, and how to end it.
 - A small heartbeat runs while an agent works, as on a monitor, and lies flat while it only waits. You also see it in the lists, and at the top while you scroll up. `/settings motion false` keeps it still.
@@ -85,6 +86,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 - A message that waited for the next turn is kept when Vitals is killed or the computer goes down right as the turn before it ends. The chat offers to go on with it. Before, it stood there as waiting and was never read.
 - What you wrote for a turn that ended before the agent read it now comes along until an agent has really begun to answer, also when several turns in a row fail or no account has room. Before, it could get lost when a helper reported in between.
+- An agent changes no settings, automations or reminders in your name in a turn that also has what another agent wrote to it before, such as after a stop. It noticed that only of messages that came during the turn.
 
 ## 0.1.1 (2026-12-31)
 

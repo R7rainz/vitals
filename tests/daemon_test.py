@@ -1071,7 +1071,7 @@ for command in ("touch one", "touch two"):
 """)
         id = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "go", "mode": "ask"})[1]["id"]
         first = self.wait(id, "needs_you")
-        self.assertEqual(first["doing"], "Run this command?\n\nCommand: touch one\n\nAnswer yes to let it, or say what to do instead.")
+        self.assertTrue(first["doing"].startswith("Run this command?\n\nCommand: touch one\n\nAnswer yes to let it, or say what to do instead.\nAnswer all to let it run this very command again without a question. "), first["doing"])
         # What it asks while this is open has to wait, and nobody else can say yes for the person.
         self.assertEqual(self.call("POST", f"/api/agents/{id}/step", {"tool": "Bash", "input": "{}"})[0], 409)
         self.assertEqual(self.answer(id, "yes")[0], 409)  # it has to say to which question
