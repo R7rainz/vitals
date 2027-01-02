@@ -275,6 +275,8 @@ no reader of the history takes it for a message, and no message is passed to it.
 - **A yes for a kind (`all`) is decided in the daemon alone.** `kind_of` in `daemon/kinds.blood` says which kind a step has, and whatever it is not sure
   of has none and is asked about. The question keeps the kind in its `detail`, and the answer takes it from there, never from the request. The kinds: the
   same text of a command, a change of a file whose real path is in the project without a part that begins with a dot, one tool of one server.
+  Files have no kind when the project itself stands below such a folder (only `<home>/worktrees` is free), or in the Claude Code folder of an account, nor does
+  anything called `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`.
   `Agent.given` has those that hold, `Agent.works_for_person` says when they count. A change of mode, closing the chat and deleting it empty it. `Given.seal` is what
   else has to be the same: the folder of a command, trust in the project, and the form and words of the server's tool.
 - What the mode asks of the agent goes with the prompt, not with the instructions: those must stay the same for the provider's cache. One change

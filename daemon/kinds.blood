@@ -49,6 +49,7 @@ priv fn is_own_file(file: str, dir: str, root: str, user: str) -> bool needs { v
     if vitals.core.in_sight(file) != file || file.starts_with("~") || file != file.trim() { return false }
     // There lie the settings of their whole computer, and the records of Vitals.
     for own in [user.clone(), vitals.core.Hub.home()] { if holds(root, own) { return false } }
+    if is_hidden_place(root, vitals.core.Hub.home()) { return false }
     let (at, rest) = (plain_path(file, dir), "")
     // Up to what is there already. What comes below that is new, so there is no link in it.
     loop {
@@ -66,7 +67,26 @@ priv fn is_own_file(file: str, dir: str, root: str, user: str) -> bool needs { v
     if info.kind is .File && info.nlink != 1 { return false }
     let real = "$there$rest"
     if real == root || !std.path.is_under_in(.Posix, real, root) { return false }
+    // By the name it was given too: that one can be a link to another.
+    for path in [plain_path(file, dir), real.clone()] { if INSTRUCTIONS.any({ n => std.text.eq_fold(n, std.path.file_name(path) ?? "") }) { return false } }
     !std.path.relative(root, real).split("/").any({ part => part.starts_with(".") })
+}
+
+/// Later agents take these for instructions, in any folder and also in `auto`. In any case of letters, because many disks take them for the same.
+const INSTRUCTIONS: Vec<str> = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]
+
+/// Whether the project `root` itself stands where files do what those with a dot do, such as `.ssh` or `.config/fish`. `home` is that of Vitals:
+/// of it only our own copies of projects count as a place to work in.
+priv fn is_hidden_place(root: str, home: str) -> bool needs { std.sys.Fs } {
+    // An account can have its Claude Code folder under any name.
+    for a in vitals.accounts.load(home) ?? [] {
+        if a.config_dir.is_empty() { continue }
+        let own = std.sys.Fs.resolve(a.config_dir) ?? continue
+        if holds(root, own) || holds(own, root) { return true }
+    }
+    let store = std.sys.Fs.resolve(home) ?? home.clone()
+    let way = if std.path.is_under_in(.Posix, root, store) { (std.text.strip_prefix(std.path.relative(store, root), "worktrees/") ?? return true).clone() } else { root.clone() }
+    way.split("/").any({ part => part.starts_with(".") })
 }
 
 /// Whether `own` is the folder `root` or lies in it. Asked of the disk and not of the names: a Mac takes `/users/me` for `/Users/me`.

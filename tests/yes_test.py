@@ -1,18 +1,28 @@
 """What a yes for every step of a kind lets happen, and above all what it never does. With the real ./vitals: Claude Code asks through
 `vitals mcp`, as it does before each step, an agent with a key asks by itself, and the person answers over HTTP or in a pretend terminal.
 Usage: ./build.sh && python3 tests/yes_test.py"""
-import json, os, select, threading, unittest
+import json, os, select, shutil, tempfile, threading, unittest
 
 import api_test, daemon_test, servers_test, tui_test
 from api_test import Model, anthropic
 from tui_test import ENTER
 
 SERVERS = vars(servers_test.Servers)
+# A project below a folder that begins with a dot gets no yes to files, and the usual place for such folders may lie in one.
+tempfile.tempdir = "/tmp"
 
 
 class Asks(unittest.TestCase):
-    for name in ("setUp", "tearDown", "start", "shell", "call", "agent", "until", "wait", "program", "set_up", "said", "servers"):
+    for name in ("tearDown", "start", "shell", "call", "agent", "until", "wait", "program", "set_up", "said", "servers"):
         locals()[name] = SERVERS[name]
+
+    def setUp(self):
+        SERVERS["setUp"](self)
+        # Nor does one in the folder of Vitals.
+        top = os.path.realpath(tempfile.mkdtemp(prefix="vitals-yes-"))
+        self.addCleanup(shutil.rmtree, top, True)
+        self.dir = f"{top}/work"
+        os.makedirs(self.dir)
 
     def new(self, **more):
         """A chat of the person that is at work, and Claude Code in it. `self.id` is the chat that asks."""
@@ -77,7 +87,7 @@ class Asks(unittest.TestCase):
         self.assertEqual((self.say("all")[0], self.given()), (409, []))
 
     def test_files_only_in_the_project(self):
-        out = os.path.realpath(self.home) + "/out"
+        out = os.path.dirname(self.dir) + "/out"
         os.makedirs(out), os.makedirs(f"{self.dir}/src"), os.makedirs(f"{self.dir}/.git/hooks")
         for path in (f"{out}/b.txt", f"{self.dir}/src/a.txt"):
             open(path, "w").close()
@@ -88,7 +98,7 @@ class Asks(unittest.TestCase):
         for tool, given in (("Edit", {"old_string": "b", "new_string": "c", "replace_all": True}), ("Write", {"content": "x"})):
             for file in ("src/a.txt", "src/new/deep.txt"):
                 self.assertTrue(self.step(tool, file_path=f"{self.dir}/{file}", **given), file)
-        for file in (f"{out}/b.txt", "../out/b.txt", "away/b.txt", "away/new.txt", "twin.txt", ".git/hooks/pre-commit", ".GIT/config", ".claude/settings.json", ".mcp.json", ".envrc", ".vitals/x", "src/.env",
+        for file in (f"{out}/b.txt", "../out/b.txt", "away/b.txt", "away/new.txt", "twin.txt", ".git/hooks/pre-commit", ".GIT/config", ".claude/settings.json", ".mcp.json", ".envrc", ".vitals/x", "src/.env", "CLAUDE.md", "src/claude.md", "src/new/AGENTS.md",
                      "~/.zshrc", " /etc/hosts", "/etc/hosts", "src/../../out/b.txt", ""):
             self.assertFalse(self.step("Write", file_path=file, content="x"), file)
             self.assertNotIn("Answer all", self.asked["doing"], file)
