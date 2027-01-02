@@ -88,8 +88,27 @@ priv fn is_hidden_place(root: str, store: str, user: str) -> bool needs { std.sy
         let own = std.sys.Fs.resolve(path) ?? return true
         if holds(root, own) || holds(own, root) { return true }
     }
+    for own in linked_settings(user) ?? return true {
+        // The folder of Vitals has its own rule below.
+        if own != store && (holds(root, own) || (std.sys.Fs.exists(own) ?? true) && holds(own, root)) { return true }
+    }
     let way = if holds(store, root) { (std.text.strip_prefix(std.path.relative(store, root), "worktrees/") ?? return true).clone() } else { root.clone() }
     way.split("/").any({ part => part.starts_with(".") })
+}
+
+/// Where the links among the person's settings lead: those in their own folder that begin with a dot, and those right in `.config`. People keep
+/// such files in a project, and there no dot tells them. shortcut: deeper links are not looked for, add their folder when people have them there.
+priv fn linked_settings(user: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<str> = []
+    for (dir, all) in [(user.clone(), false), ("$user/.config", true)] {
+        if !std.sys.Fs.exists(dir)? { continue }
+        for entry in std.sys.Fs.list(dir)? {
+            let link = "$dir/${entry.name}"
+            // What is gone by now, or leads back to itself, sets nothing. A place where nothing is yet counts: whoever makes the file sets it.
+            if (all || entry.name.starts_with(".")) && (std.sys.Fs.lstat(link) ?? continue).kind is .Symlink { found.push(std.sys.Fs.resolve(link) ?? continue) }
+        }
+    }
+    found
 }
 
 /// Whether `own` is the folder `root` or lies in it. Asked of the disk and not of the names: a Mac takes `/users/me` for `/Users/me`.

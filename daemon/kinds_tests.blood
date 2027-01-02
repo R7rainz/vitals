@@ -118,6 +118,33 @@ test "a yes to files reaches neither the records of Vitals nor the settings of C
     }
 }
 
+test "a yes to files covers nothing in a project that the person's settings are links into" {
+    provide { std.sys.Host } {
+        let home = open_folder()?
+        defer std.sys.Fs.remove_tree(home) ?? ()
+        for dir in ["data", "shell/more", "fish/fish", "tools/all/part", "new", "late", "chain", "plain", "deep", "set/deep/config", "user/.local/bin"] { std.sys.Fs.make_dir_all("$home/$dir")? }
+        put("$home/shell/zshrc", "")?
+        for (to, from) in [
+            ("$home/shell/zshrc", "user/.zshrc"), ("$home/tools/all", "user/.tools"), ("$home/set/deep/config", "user/.config"), ("$home/fish/fish", "set/deep/config/fish")
+            // Nothing is there yet, and whoever makes the file fills in the setting.
+            ("../../../new/init.lua", "set/deep/config/vim"), ("../late/folder/rc", "user/.laterc"), ("$home/user/between", "user/.chainrc"), ("../chain/rc", "user/between")
+            // None of these leads to a setting: one without a dot, one that leads to itself, and one to nowhere.
+            ("$home/plain", "user/notes"), ("$home/user/.round", "user/.round"), ("$home/gone/away", "user/.gone")
+            // Too deep to be looked for.
+            ("$home/deep/run", "user/.local/bin/run")
+        ] { std.sys.Fs.symlink(to, "$home/$from")? }
+        provide { vitals.core.Hub.Live("$home/data", []) } {
+            for (dir, can) in [
+                ("shell", false), ("shell/more", true), ("tools", false), ("tools/all", false), ("tools/all/part", false), ("fish", false), ("fish/fish", false), ("set", false)
+                ("new", false), ("late", false), ("chain", false), ("plain", true), ("deep", true)
+            ] { assert "$dir ${covers(home, dir)}" == "$dir $can" }
+            // A link that is made after the yes counts too.
+            std.sys.Fs.symlink("$home/plain/profile", "$home/user/.profile")?
+            assert !covers(home, "plain") && covers(home, "deep")
+        }
+    }
+}
+
 test "what later agents take as instructions always asks" {
     provide { std.sys.Host } {
         let home = open_folder()?
