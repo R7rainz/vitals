@@ -333,10 +333,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // than lost.
                 let told = std.mem.take(mut m.told)
                 // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too. Nor does
-                // anybody send the results of helpers again. Work that waits for an account goes on with that one by itself.
+                // anybody send the results of helpers again. Work that waits for an account goes on with that one by itself, but a cut
+                // before that had put it aside for whatever the person writes instead.
                 if (e.kind == "error" || pauses) && m.asked.len() > 0 {
                     let own = m.asked[m.asked.len() - 1].clone()
-                    told = told.filter { w => w != own || w.1 == "helpers" }
+                    told = told.filter { w => w != own || w.1 == "helpers" || (pauses && m.given.contains(w)) }
                 }
                 let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error" || pauses) && !told.is_empty()
                 if unheard { m.given = move told }
