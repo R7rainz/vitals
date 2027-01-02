@@ -8,7 +8,6 @@ const OWN_NOTES: u64 = 900_000_000_000
 /// `held` in the functions here and in work.blood is a list because only that can be empty and filled again. It has one at most.
 struct Runner {
     child: std.sys.IoChild
-    awake: Option<std.sys.IoChild>
     now: Running
     /// What it was started with, see `runs_as`, and who was logged in then.
     setup: str
@@ -33,7 +32,7 @@ struct Runner {
 }
 
 fn start_runner(turn: vitals.engines.Turn, setup: str, began: Vec<vitals.accounts.Holder>, path: str) -> Runner
-    needs { vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
+    needs { Queue, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError }
 {
     // The mark is in everything the agent starts.
     let cmd = std.sys.command("/usr/bin/env")
@@ -41,11 +40,11 @@ fn start_runner(turn: vitals.engines.Turn, setup: str, began: Vec<vitals.account
     let options = std.sys.SpawnOptions.piped()
     options.stderr = std.sys.Stream.Inherit
     let child = std.sys.spawn_io(gentle(cmd, vitals.core.Hub.home()), options)?
-    let awake = keep_awake(vitals.core.Hub.home(), child.pid().to_u64())
+    Queue.runner_came()
     // Its stdin stays open. When it closes, because this program died, the runner ends itself and its engine. One that takes nothing has ended.
     let _: Option<()> = (try child.write_all("${std.json.encode(turn)}\n")).ok()
     Runner {
-        child, awake, now: Running { agent: turn.agent.clone(), dir: turn.dir.clone() }, setup: setup.clone(), began: began.clone(),
+        child, now: Running { agent: turn.agent.clone(), dir: turn.dir.clone() }, setup: setup.clone(), began: began.clone(),
         pending: std.bytes.Bytes.new(), pause: FIRST_LOOK_MS, next_look: vitals.core.now_ms() + FIRST_LOOK_MS,
     }
 }
@@ -191,9 +190,9 @@ fn end_runner(move r: Runner, mut read: Vec<str>) -> str
         let e = vitals.core.Event.from_line(line) ?? continue
         if e.kind == "read" && e.ok && !heard(r.now.agent, e) { read.push(e.call.clone()) }
     }
-    let Runner { child, awake, .. } = move r
-    let_sleep(move awake)
+    let Runner { child, .. } = move r
     child.abort()
+    Queue.runner_went()
     stuck
 }
 

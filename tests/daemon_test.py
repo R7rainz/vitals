@@ -3748,9 +3748,13 @@ exit 1
             rows = subprocess.check_output(["ps", "-axo", "ppid=,command="], text=True).splitlines()
             return [r for r in rows if r.split()[0] == str(self.proc.pid) and "caffeinate -i -w" in r]
         id = self.new("slow slow slow")
-        self.wait(id, "working")
+        others = [self.new("slow slow slow") for _ in range(3)]
+        for a in (id, *others): self.wait(a, "working")
         self.assertTrue(self.until(held))
-        self.wait(id, "idle")
+        # One for all of them, because each costs 1.7 MB.
+        time.sleep(0.5)
+        self.assertEqual(len(held()), 1)
+        for a in (id, *others): self.wait(a, "idle")
         self.assertTrue(self.until(lambda: not held()))
         self.assertEqual(self.call("POST", "/api/config", {"line": "vitals.awake = false"})[1]["awake"], False)
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "slow slow"})
