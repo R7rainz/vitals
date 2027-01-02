@@ -7,8 +7,6 @@ const LOOK_MS: u64 = 5_000
 const BATTERY_MS: u64 = 60_000
 /// And between two looks at the memory alone.
 const MEMORY_MS: u64 = 10_000
-/// As old may a process table be that another runner had taken. Less than `FIRST_LOOK_MS`, so it has the step that the look is for.
-const TABLE_MS: u64 = 150
 /// After this, whoever takes one has failed.
 const TAKING_MS: u64 = 5_000
 
@@ -54,8 +52,9 @@ pub shareable service Monitor {
     /// Waits until somebody wants a look. `.None` once Vitals is closing.
     fn wanted() -> Option<Look>;
     fn seen(m: Machine);
-    /// The processes of the computer, so that one look is enough for all runners that are due. Who hears `Take` takes it and calls `listed`.
-    fn processes(now: u64) -> Table;
+    /// The processes of the computer, so that one look is enough for all runners that are due. Only one that began at `due` or later: an older one
+    /// may miss a command whose parent ends before the next look, and then nobody can ever stop it. Who hears `Take` takes it and calls `listed`.
+    fn processes(due: u64, now: u64) -> Table;
     /// `at` is when the look began.
     fn listed(at: u64, rows: Vec<vitals.core.Row>);
     fn close();
@@ -93,9 +92,9 @@ pub layer Monitor.Live: Monitor {
     }
     fn wanted() -> Option<Look> { (try line.recv()).ok() }
     fn seen(m: Machine) { std.sync.Shared.with_mutex(state, { mut s => s.machine = .Some(m.clone()) }) }
-    fn processes(now: u64) -> Table {
+    fn processes(due: u64, now: u64) -> Table {
         std.sync.Shared.with_mutex(state, { mut s =>
-            if !vitals.core.has_passed(s.listed, now, TABLE_MS) { return .Here { rows: s.rows.clone() } }
+            if s.listed >= due && s.listed <= now { return .Here { rows: s.rows.clone() } }
             if !vitals.core.has_passed(s.taking, now, TAKING_MS) { return .Comes }
             s.taking = now
             .Take
