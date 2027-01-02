@@ -65,6 +65,8 @@ class Profile:
 
 class Window:
     """A terminal of 120 x 40 with one program in it."""
+    shown = []  # all that are open now
+
     def __init__(self, profile, cmd, cwd, env):
         self.out, self.asked, program = b"", 0, shutil.which(cmd[0], path=env["PATH"])
         assert program, f"{cmd[0]} is not installed"
@@ -83,6 +85,7 @@ class Window:
         os.close(ready)
         os.close(go)
         profile.windows.append(self)
+        Window.shown.append(self)
 
     def take(self):
         """Reads what is there and answers what the program asks."""
@@ -109,8 +112,13 @@ class Window:
     def opens(self, limit=60):
         """Milliseconds to the first text, 20 letters or more, and until a typed letter shows."""
         first, typed, ended = None, 0, ""
+        # The others go on drawing, and a program whose terminal reads nothing stands still. So did jcode's next window then.
+        alive = {w.fd: w for w in Window.shown}
         while time.perf_counter() < self.began + limit:
-            if select.select([self.fd], [], [], 0.005)[0] and not self.take():
+            for fd in select.select(list(alive), [], [], 0.005)[0]:
+                if not alive[fd].take():
+                    del alive[fd]
+            if self.fd not in alive:
                 ended = ", it ended"
                 break
             now, text = time.perf_counter(), self.text()
@@ -126,6 +134,7 @@ class Window:
     def shut(self):
         """As when a person closes the window."""
         if self.pid:
+            Window.shown.remove(self)
             os.close(self.fd)
             for wait in range(60):
                 if os.waitpid(self.pid, os.WNOHANG)[0]:
