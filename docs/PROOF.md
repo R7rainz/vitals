@@ -43,9 +43,8 @@ computer of GitHub, in your own fork too.
 - **First start** means that nothing of the program runs yet. **Later** means that it was open before, so the background part of Vitals
   and jcode is running. Claude Code has none.
 - **A typed letter** is timed from the key to its picture in the terminal's stream, 100 letters a run, each a different one.
-- **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words, the last answer one
-  word every 20 ms, which is about 1.2 s of each time. What
-  is left is the program's own time: from Enter to the first word, ten commands in a row, and 5, 12 and 50 windows with 20 commands each. With a
+- **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words. The last answer comes one
+  word every 20 ms, which is about 1.2 s of each time with 5, 12 and 50 windows. What is left is the program's own time: from Enter to the first word, ten commands in a row, and 5, 12 and 50 windows with 20 commands each. With a
   Claude login Vitals runs Claude Code instead, which this does not show. Vitals saves the project before a turn, so that `/undo` works.
 - **Processor time** is what all processes use in one minute with five windows open and nobody typing.
 
@@ -84,7 +83,7 @@ Ten runs at rest:
 | Claude Code, no add-ons | 100 ms (68 to 113) | 103 ms (61 to 109) | 103 ms (61 to 109) | 54.5 MB (53.7 to 58.5) | 278.8 MB (275.2 to 371.4) | 284 ms (255 to 1,063) |
 | Claude Code, as installed | 187 ms (148 to 192) | 175 ms (157 to 200) | 175 ms (157 to 200) | 196.9 MB (194.1 to 200.9) | 985.6 MB (979.8 to 992.3) | 525 ms (483 to 2,066) |
 
-Is a minute enough? For jcode not quite. Memory after 1, 2 and 3 minutes of rest, one run of `settle`. Here the five windows came to the one that had rested:
+Is a minute enough? Not quite, above all for jcode. Memory after 1, 2 and 3 minutes of rest, one run of `settle`. Here the five windows came to the one that had rested:
 
 | | 1 window | 5 windows |
 |---|---:|---:|
@@ -100,8 +99,8 @@ One agent and the made-up model, three runs. **Here jcode is faster**, most of a
 | Vitals | 282 ms (277 to 289) | 140 ms (131 to 147) | **24 ms** (5 to 36) | 346 ms (344 to 350) |
 | jcode | **43 ms** (42 to 43) | **24 ms** (20 to 25) | 76 ms (55 to 90) | **238 ms** (217 to 242) |
 
-Many agents and the made-up model, 20 commands each, three runs. Less memory and less than half of the processor time. **jcode is 3 to 5% faster**
-in all nine pairs:
+Many agents and the made-up model, 20 commands each, three runs. Less memory and less than half of the processor time. **jcode was faster in all nine
+pairs**, by 2 to 7%:
 
 | | Time | Memory, highest | Memory, middle | Processor time |
 |---|---:|---:|---:|---:|
