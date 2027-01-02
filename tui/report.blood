@@ -1,0 +1,69 @@
+/// What a lead is told of its helpers, as the person sees it: a row for each with its name and how it went, and behind them all that they wrote.
+/// The ids in it and what the lead is to do next are for the agent alone. The daemon writes the text, see `results_of` in daemon/helpers.blood.
+namespace vitals.tui
+
+/// Who such a message is from.
+const HELPERS: str = "helpers"
+
+struct Report { name: str, how: str, said: str }
+
+/// Empty when `text` is no such message, so that it can be shown as it is.
+fn reports_in(text: str) -> Vec<Report> {
+    let out: Vec<Report> = []
+    for line in text.lines() {
+        if head_of(line) is .Some(r) { out.push(r); continue }
+        // What stands before the first one is for the agent.
+        if out.len() > 0 { out[out.len() - 1].said.push("$line\n") }
+    }
+    out
+}
+
+/// `## Tests (a0123456789ab): finished`
+priv fn head_of(line: str) -> Option<Report> {
+    if !line.starts_with("## ") { return .None }
+    let at: u64 = 3
+    loop {
+        let end = line.find_from("): ", at) ?? return .None
+        let start = std.u64.saturating_sub(end, vitals.core.AGENT_ID + 2)
+        if start > 3 && line.floor_char_boundary(start) == start && line[start..].starts_with(" (") && vitals.core.is_agent_id(line[start + 2..end]) {
+            return .Some(Report { name: line[3..start].clone(), how: line[end + 3..].clone().replace(vitals.daemon.HEARS_AGAIN, ""), said: "" })
+        }
+        at = end + 1
+    }
+}
+
+/// All of it, without what is for the agent.
+fn report_text(all: Vec<Report>) -> str { std.text.join(["## ${r.name}: ${r.how}\n${r.said.trim()}" for r in all], "\n\n") }
+
+/// `Tests finished, Docs failed`, in one row.
+fn short_of(all: Vec<Report>) -> str { std.text.join(["${r.name} ${r.outcome()}" for r in all], ", ") }
+
+/// How it went, without where its work is.
+priv fn Report.outcome(r: Report) -> str { r.how.split(". ")[0].replace("\t", " ") }
+
+/// The first line of its answer that is no heading and no fence of code.
+priv fn Report.begins(r: Report) -> str {
+    for line in r.said.lines() { if !line.trim().is_empty() && !line.trim().starts_with("#") && !line.trim().starts_with("```") { return line.clone() } }
+    ""
+}
+
+/// What `report_lines` needs of them: a row for each, with its name, how it went and how its answer begins, and a tab between.
+fn report_rows(all: Vec<Report>) -> str { std.text.join(["${r.name}\t${r.outcome()}\t${unmarked(first_words(r.begins(), 200))}" for r in all], "\n") }
+
+/// Folded it has a row for each helper, open all that they wrote.
+fn report_lines(item: Item, who: str, look: Look, width: u64, mut out: Vec<Line>) {
+    if item.open {
+        out.push(Line { mute: true, pieces: [Piece { text: "▾ $who", ink: .Soft }] })
+        return out.append_move(formatted(item.text, width, 0, [], look.counting, !look.tight && width >= FRAMED))
+    }
+    for row in item.about.split("\n") {
+        let parts = row.split("\t")
+        let (name, how, said) = (ui.tokens.fit(parts.get_cloned(0) ?? "", width / 2, .Right), parts.get_cloned(1) ?? "", parts.get_cloned(2) ?? "")
+        let room = std.u64.saturating_sub(width, name.str_width() + 5)
+        let shown = ui.tokens.fit(how, room, .Right)
+        let pieces: Vec<Piece> = [Piece { text: "▸ ", ink: .Soft }, Piece { text: name, ink: .Team }, Piece { text: "   $shown", ink: if how.starts_with("failed") || how.contains("FAILS") { .Bad } else { .Quiet } }]
+        let left = std.u64.saturating_sub(room, shown.str_width() + 3)
+        if left > 8 { pieces.push(Piece { text: "   ${ui.tokens.fit(said, left, .Right)}", ink: .Soft }) }
+        out.push(Line { pieces })
+    }
+}

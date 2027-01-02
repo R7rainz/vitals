@@ -284,6 +284,11 @@ priv fn Story.add_block(mut s: Story, e: vitals.core.Event) {
         text = "Own copy of the project, on branch $text"
         s.dir = e.detail.clone()
     }
+    let reports = if kind is .Asked | .Wrote && why == HELPERS { reports_in(text) } else { [] }
+    if !reports.is_empty() {
+        about = report_rows(reports)
+        text = report_text(reports)
+    }
     let pictures = match kind { .Asked => paths_in(text), .Say => marked_in(text, s.dir), _ => [] }
     // How long a turn without any work took is only of use to who points at its time.
     let _ = s.push(Item { hidden: kind is .Ended && text.is_empty(), pictures, kind, seq: e.seq, ts: e.ts, text, why, about, output, name: if e.kind == "check" { "check" } else if is_plan { "plan" } else { "" }, can_undo: e.kind == "changed" && e.ok, wants_yes: acts, offers_all: acts && e.why == vitals.core.STEP && offers_kind(e.detail), count: if e.kind == "changed" { s.counts_of(output) } else { "" } })

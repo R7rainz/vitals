@@ -1,0 +1,44 @@
+namespace vitals.daemon
+
+priv fn does(id: str, said: str) needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } {
+    publish(vitals.core.Event { kind: "user", agent: id.clone(), text: "go", why: "lead" })
+    publish(vitals.core.Event { kind: "say", agent: id.clone(), text: said.clone() })
+    publish(vitals.core.Event { kind: "done", agent: id.clone() })
+}
+
+test "a crash right after a report tells it no second time, and a later result with the same words still comes" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for (id, over) in [("lead", ""), ("one", "lead"), ("two", "lead")] { vitals.core.Hub.add(vitals.core.Agent { id: id.clone(), name: id.clone(), dir: "/tmp", parent: over.clone() })? }
+            does("one", "It is green")
+            does("two", "So is this")
+            let before = vitals.core.Hub.all()
+            std.sys.Clock.sleep(std.time.millis(5))
+            report_helpers("lead")
+            std.sys.Clock.sleep(std.time.millis(5))
+            does("two", "So is this")
+            // As it was on the disk when the report was there and the note was not.
+            vitals.core.save_agent(tmp.path(), before.find({ a => a.id == "one" }) ?? vitals.core.Agent { id: "", name: "", dir: "" })?
+        }
+        let bad: Vec<str> = []
+        provide { vitals.core.Hub.Live(tmp.path(), vitals.core.load_agents(tmp.path(), mut bad)?), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            assert [a.id.clone() for a in vitals.core.Hub.all() if a.owes()].len() == 2
+            note_told()
+            assert [a.id.clone() for a in vitals.core.Hub.all() if a.owes()] == ["two"]
+        }
+        // It is noted for good.
+        assert [a.id.clone() for a in vitals.core.load_agents(tmp.path(), mut bad)? if a.owes()] == ["two"]
+    }
+}
+
+test "the name of an agent is one line" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        provide { vitals.core.Hub.Live(tmp.path(), []), Queue.Live, Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } {
+            for (name, shown) in [("Two\nlines", "Two lines"), (" \n", "Agent"), ("Docs", "Docs")] { assert start_agent(NewAgent { dir: "/tmp", name: name.clone() })?.name == shown }
+        }
+    }
+}
