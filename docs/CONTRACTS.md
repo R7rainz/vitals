@@ -570,7 +570,8 @@ Each piece of work that a helper finished for its lead is reported once (`Hub.co
   that prompt when the report reached it just as it was stopped. An undo and `/compact` are no turn, and bring nothing.
 - When the turn that brings results is stopped or fails before its engine began, they come with the next prompt. So do those that a message of the
   person overtook, when its turn is stopped.
-- `Agent.reported` is saved once the report is on record for the lead (`Hub.told`). After a kill in between it hears of the same work with its next turn.
+- `Agent.reported` is saved once the report is on record for the lead (`Hub.told`). After a kill in between, `note_told` looks at the next start whether the lead
+  has it on record. Only in doubt does it hear of the same work again.
 - A lead that stops a helper at work is not told that it stopped. What the helper had finished before is reported all the same.
 - The report also names a helper whose result is there and waits for the others of its turn.
 
