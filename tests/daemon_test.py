@@ -1733,6 +1733,8 @@ if prompt in ("one", "later"): open("made.txt", "a").write(prompt), stay()
                 self.put("go", "0" if when == "in the save" else "1")
                 self.assertTrue(self.until(lambda: self.agent(chat)["answered"]))
                 if when == "in the save":
+                    # Without a change there is nothing to save, and the save is over at once.
+                    open(f"{repo}/mine.txt", "w").close()
                     open(f"{self.home}/slow", "w").close()
                     self.answer(chat, "two")
                     self.assertTrue(self.until(lambda: os.path.exists(f"{self.home}/saving"), seconds=20))
@@ -2087,7 +2089,7 @@ stay()
         self.assertEqual(self.read(f"{self.home}/cfg-asked").split(), ["go"])
 
     def saves_slowly(self):
-        """The next save of a project takes 4 seconds once there is a file `slow`. It is called `saving` from then on."""
+        """The next save that finds a change takes 4 seconds once there is a file `slow`. It is called `saving` from then on."""
         with open(f"{self.home}/system/git", "w") as f:
             f.write(f"""#!/bin/sh
 case " $* " in *" --exec-path "*) echo {self.home}/system; exit;; *" write-tree "*) if [ -e {self.home}/slow ]; then mv {self.home}/slow {self.home}/saving; sleep 4; fi;; esac
