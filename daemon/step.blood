@@ -5,7 +5,14 @@
 namespace vitals.daemon
 
 @derive(std.Json)
-pub struct NextStep { tool: str, input: str }
+pub struct NextStep {
+    tool: str
+    input: str
+    /// The id of that step, for a yes that needed no question.
+    call: str = ""
+    /// The kind that the question offers a yes for. Only the daemon fills it in.
+    all: Option<vitals.core.Given> = .None
+}
 
 @derive(std.Json)
 pub struct StepAnswer { waits: bool, yes: bool = false, said: str = "" }
@@ -15,11 +22,20 @@ const MAX_FILE_TEXT: u64 = 1500
 /// Larger files are not read just to count something in them.
 const MAX_FILE: u64 = 10 * 1024 * 1024
 
-pub fn ask_step(chat: vitals.core.Agent, step: NextStep) -> Asked needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
+/// `user` and `lists` are for `kind_of`.
+pub fn ask_step(chat: vitals.core.Agent, step: NextStep, user: str, lists: str) -> Asked needs { Queue, vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     if chat.asks_step { fail No { status: 409, message: "Another step waits for the person" } }
     if chat.state == "needs_you" { fail No { status: 403, message: "You have asked the person something. End your turn now, their answer comes as your next prompt" } }
     if !chat.is_busy() { fail No { status: 403, message: "This turn is over, so the step did not run" } }
-    must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text: step_question(step, chat.dir)?, detail: std.json.encode(step) })?
+    // Offered only where it would count.
+    let kind = if chat.works_for_person() { kind_of(step, chat.dir, user, lists) } else { Option<vitals.core.Given>.None }
+    if kind is .Some(k) && goes_by_yes(chat, step, k)? { return Asked { question: 0, yes: true } }
+    // One in the background has no kind, but it runs on and picks up what changes.
+    let of = if kind is .Some(k) { k.kind.clone() } else if stays_behind(step) { "command" } else { "" }
+    let careful = if of.is_empty() { "" } else { warning(of, chat, check_at(vitals.core.Hub.home(), chat.dir)) }
+    let parts: Vec<str> = [step_question(step, chat.dir)?, if kind is .Some(k) { kind_words(k) } else { "" }, careful]
+    let text = std.text.join(parts.filter { p => !p.is_empty() }, "\n")
+    must_save(vitals.core.Event { kind: "need", agent: chat.id.clone(), why: vitals.core.STEP, text, detail: std.json.encode(NextStep { all: kind, ..step.clone() }) })?
     Queue.asks_person(chat.id)
     let now = vitals.core.Hub.find(chat.id) ?? return Asked { question: 0 }
     // The answer, or the end of the turn, may have come in between, and then nobody else takes this back.
@@ -71,8 +87,11 @@ fn step_question(step: NextStep, dir: str) -> str needs { std.sys.Fs } fails { N
     "$asks\n\n${std.text.join(parts.filter { p => !p.is_empty() }, "\n")}\n\nAnswer yes to let it, or say what to do instead."
 }
 
+/// Whether it is a command that runs on in the background.
+priv fn stays_behind(step: NextStep) -> bool { std.text.ascii_lower_str(step.tool) is "bash" | "run_command" && is_on(std.json.Value.parse(step.input) ?? std.json.Value.Null, "run_in_background") }
+
 /// Anything but a plain no counts, so nothing is left out because it was written in another way.
-priv fn is_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(x) && !(x.encode() is "false" | "\"false\"" | "null") }
+fn is_on(v: std.json.Value, key: str) -> bool { v.get_view(key) is .Some(x) && !(x.encode() is "false" | "\"false\"" | "null") }
 
 /// What the step was given besides `known`. A newer Claude Code may know more than this file does.
 priv fn others(v: std.json.Value, known: Vec<str>) -> str fails { No } {
@@ -84,7 +103,7 @@ priv fn others(v: std.json.Value, known: Vec<str>) -> str fails { No } {
 }
 
 /// Where `file` looks like it is. The project may itself be behind a link, which says nothing about the file.
-priv fn plain_path(file: str, dir: str) -> str needs { std.sys.Fs } {
+fn plain_path(file: str, dir: str) -> str needs { std.sys.Fs } {
     let path = std.path.normalize(std.path.join(dir, file))
     if !std.path.is_under_in(.Posix, path, dir) { return path }
     std.path.join(std.sys.Fs.resolve(dir) ?? dir, std.path.relative(dir, path))

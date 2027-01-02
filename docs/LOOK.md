@@ -24,7 +24,7 @@ Read this before you change anything in `tui/`. Colours and signs are in `tui/lo
    | `warm` | what it ran, commands in a text | numbers |
    | `green` | what it changed, what went well, new lines | texts |
    | `aqua` | what it searched, files and folders, smaller headings | paths |
-   | `yellow` | a warning that needs nobody, the branch | kinds of things |
+   | `yellow` | a warning that needs nobody, the branch, and in bold what a yes lets happen together with an earlier one | kinds of things |
    | `purple` | other agents, models | words of the language |
 4. **One heartbeat in two sizes.** The line under the text field moves when a step comes. The small one beside the words of a turn beats while it goes on.
 5. **What the agent says is the brightest text.** What it did is one sentence, closed, each part in the colour of its kind. Nobody has to read a command to follow a chat.

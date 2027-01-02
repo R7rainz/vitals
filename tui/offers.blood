@@ -21,6 +21,8 @@ pub enum Run {
     Tip { id: str, accept: bool }
     Login { id: str }
     Widget { name: str }
+    /// Takes back a yes for a kind of steps, or all of them with 0.
+    EndYes { number: u64 }
     /// An MCP server, on or off.
     Server { from: str, name: str, on: bool }
     /// Named in the message, in place of the word with `@`.
@@ -167,6 +169,7 @@ fn App.values(a: App, c: Command, typed: str) -> Vec<Offer> {
         .Login => a.offer_logins(line, typed)
         .Widget => a.offer_widgets(line, typed)
         .Server => a.offer_servers(line, typed)
+        .Given => a.offer_given(line, typed)
     }
 }
 
@@ -407,6 +410,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
         // The list stays, for the next one.
         .Widget { name } => return a.switch_widget(name)
         .Server { from, name, on } => return a.switch_server(from, name, on)
+        .EndYes { number } => return a.calls.push(.EndYes { id: a.cursor.clone(), number })
         .File { path } => return a.name_file(path, false)
         .Line { text } => {
             if in_box {
@@ -452,7 +456,7 @@ fn App.take_offer(mut a: App, o: Offer, in_box: bool) {
                 _ => Call.SetAutomation { body: std.json.encode(Switch { id: id.clone(), enabled: what == "on" }) }
             })
         }
-        .Write { .. } | .Line { .. } | .Widget { .. } | .Server { .. } | .File { .. } => {}
+        .Write { .. } | .Line { .. } | .Widget { .. } | .Server { .. } | .EndYes { .. } | .File { .. } => {}
     }
 }
 

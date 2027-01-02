@@ -25,6 +25,7 @@ What works, how it was checked, and what does not work yet. Update it with the c
 | Commands of your own with `!` | works, also beside a working agent. No aliases, and nothing that asks for keys | `daemon/own_commands_tests.blood`, `tests/own_commands_test.py` |
 | `/compact` | works with stand-ins, for a Claude login and for a key. The real Claude Code was tried with a made-up model: the old conversation stayed the same file, and the next turn went on from the summary. Nobody has judged a real summary yet | `engines/shorten_tests.blood`, `daemon/shorten_tests.blood`, `tests/own_commands_test.py`, `tests/api_test.py` |
 | Terminal app | works on a Mac: list, timeline, side by side, fuzzy find, search, undo, review, check, accounts | `tests/tui_test.py` drives the real program |
+| One yes for every step of a kind in `ask` | works with stand-ins, for a Claude login and for a key: the same command, files in the project, one tool of a server. Nobody has worked with it for an hour yet | `daemon/kinds_tests.blood`, `core/agent_tests.blood`, `tests/yes_test.py` |
 | Ask: a yes or no before each change and command | the real Claude Code with a scripted model asks about each of them, also in a trusted project. Nothing that the project's Claude settings name runs there, at a no or at a yes: tried with hooks, a login helper, a library, another shell and more. Our side of it was tried with a stand-in for Claude Code. Tried once by us, with Haiku on small tasks: about 4 questions for each, a yes let one step go, and after a no it did what was asked instead | `tests/real_trust.py`, `tools/all_tests.blood`, `tests/daemon_test.py`, `tests/api_test.py`, `tests/tui_test.py` |
 | Auto and plan, and a yes that carries the plan out | the tools are really gone: tried with the real Claude Code and a scripted model, also in a trusted project that allows more. Tried once by us, with Haiku: it only read, showed a useful plan and carried it out after the yes. No real refusal in auto was seen yet | `tools/all_tests.blood`, `tests/daemon_test.py` with a stand-in for Claude Code, `tests/tui_test.py` |
 | Settings changed by asking an agent | works, only in a turn the person started | `tests/daemon_test.py`, `tests/real_claude.py settings` |
@@ -55,9 +56,6 @@ What works, how it was checked, and what does not work yet. Update it with the c
    provider, a night of automations.
 4. **Memory and processor use** while agents work, with 0, 12 and 50 agents, on a quiet computer.
 5. **A last independent attack** on the merged version, then the whole product by hand.
-
-**Next for `ask`: one yes for all steps of a kind**, such as every `npm test` of this turn. A small task takes about 4 questions, which is too many for
-an hour of work.
 
 `main` takes only pull requests whose tests passed on a Mac and on both kinds of Linux.
 
