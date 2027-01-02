@@ -395,6 +395,29 @@ test "a project folder that nobody can list has no save point, because an undo w
     }
 }
 
+test "an undo keeps a file whose name the turn only spelled with other capitals" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let names = "k=$$(printf 'caf\\303\\251'); K=$$(printf 'CAF\\303\\211')"
+        let _ = saves_sh(a.dir, "$names; mkdir $$k.d; echo one | tee $$k $$k.text plain > $$k.d/x")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "$names; for x in '' .text .d; do mv $$k$$x $$K$$x; done; mv plain PLAIN; echo two > $$K.text; echo new > new")?
+        let after = said(try save_files(home, a, false))
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "$names; cat $$k $$k.text $$k.d/x plain; [ ! -e new ]")? == "one\none\none\none"
+        // With nothing else in the turn there is nothing to put back where both names are one.
+        let _ = saves_sh(a.dir, "$names; rm -r $$k*; echo one > $$k")?
+        let first = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "$names; mv $$k $$K")?
+        let second = said(try save_files(home, a, false))
+        let _ = said(try take_back(home, a, first, second, second))
+        assert saves_sh(a.dir, "$names; cat $$k")? == "one"
+    }
+}
+
 test "an undo that could not be whole changes nothing and says what is in its way" {
     provide { std.sys.Host } {
         // What the turn does beside changing `work` and `z`, the words that name the trouble, and what the person does about it.

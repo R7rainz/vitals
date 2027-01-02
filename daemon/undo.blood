@@ -7,13 +7,17 @@ namespace vitals.daemon
 /// it removed or changed, or nothing when there was none.
 pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let s = open_saves(home, a)?
-    // Those that `before` has and `after` has not are also in `gone`.
-    let (files, gone): (Vec<str>, Set<str>) = ([], Set.new())
+    // Those that only `before` has are also in `gone`, and those that only `after` has in `new`.
+    let (files, gone, new): (Vec<str>, Set<str>, Vec<str>) = ([], Set.new(), [])
     let parts = s.files("diff-tree -r -z --name-status $before $after")?.split("\0")
     for i in 0..parts.len() / 2 {
         files.push(parts[i * 2 + 1].clone())
         if parts[i * 2] == "D" { let _ = gone.insert(parts[i * 2 + 1].clone()) }
+        if parts[i * 2] == "A" { new.push(parts[i * 2 + 1].clone()) }
     }
+    if files.is_empty() { return "" }
+    let same = s.respelled(new, before)?
+    if !same.is_empty() { return take_back(home, a, leave_out(home, a, before, after, same)?, after, now)? }
     let later = s.differ(after, now)?
     let clash = [f.clone() for f in files if later.contains(f)]
     if !clash.is_empty() {
@@ -68,6 +72,22 @@ pub fn note_opened(home: str, a: vitals.core.Agent, before: str, after: str) nee
         if info.kind is .File && (now & old) != now { out.push("${mode_of(info)}\0${modes[i * 2 + 1]}\0") }
     }
     if !out.is_empty() { write_saved("${s.store}/opened-$after", out) ?? () }
+}
+
+/// Those of `new` that are a file of `before` under another spelling. Where the disk takes `é` and `É` for one name, Git can take the second for a new file
+/// beside the first, and then to remove that is to remove the only one.
+priv fn Saves.respelled(s: Saves, new: Vec<str>, before: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    if new.is_empty() { return [] }
+    let known: Map<str, str> = Map.new()
+    for name in s.files("ls-tree -r -z --name-only $before")?.split("\0") { known.insert(std.text.lower(name), name.clone()) }
+    let out: Vec<str> = []
+    for f in new {
+        let old = known.get_cloned(std.text.lower(f)) ?? continue
+        let info = std.sys.Fs.lstat("${s.root}/$f") ?? continue
+        // A file with two names on the disk is another matter: one of them can go.
+        if info.nlink == 1 && info.file_id() is .Some(id) && id_of("${s.root}/$old") is .Some(other) && id == other { out.push(f.clone()) }
+    }
+    out
 }
 
 /// What the undo itself takes away. On a Mac Git can spell a name in another way than the disk, and then only the file itself is the same.
