@@ -176,8 +176,16 @@ priv fn runs_with_more(a: vitals.core.Agent, mode: str) -> bool {
     vitals.core.stricter(runs, mode) != runs
 }
 
-/// Turns an agent may take in a row on the word of other agents. Stops two agents from talking forever.
-const MAX_UNATTENDED: u64 = 25
+/// Whether the person wrote to one that `a` works for, since its turns without them were last counted from 0.
+priv fn attended(a: vitals.core.Agent) -> bool needs { vitals.core.Hub } {
+    let up = a.parent.clone()
+    for _ in 0..64 {
+        let .Some(lead) = vitals.core.Hub.find(up) else { return false }
+        if lead.word_at > a.word_at && lead.word_at > a.created { return true }
+        up = lead.parent.clone()
+    }
+    false
+}
 
 /// What the person sees when a turn starts for messages that waited for an answer.
 const READ_ON: str = "Read what came in while the question was open"
@@ -193,10 +201,13 @@ pub fn must_wait(a: vitals.core.Agent, who: str) -> bool { a.is_asking() && who 
 pub fn send(id: str, text: str, from: str, note: str = "", shown: str = "", ran: str = "", off: str = "") needs { vitals.core.Hub, Queue, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {
     let who = if from.is_empty() { "you" } else { from.clone() }
     let beside = if note.is_empty() { ran.clone() } else { vitals.core.told(note, ran) }
-    if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= MAX_UNATTENDED {
-        if a.state != "needs_you" { tell(id, "need", "It has worked $MAX_UNATTENDED turns in a row without you. Send it a prompt if it should go on.") }
-        // The results of its helpers come only once, so they wait for the answer instead.
-        if who != "helpers" { fail No { status: 409, message: "${a.name} is waiting for the person and takes no more messages from agents" } }
+    if who != "you" && vitals.core.Hub.find(id) is .Some(a) && a.unattended >= vitals.config.load(vitals.core.Hub.home()).alone {
+        // Only its lead may answer for the person what it asks, see `must_wait`.
+        if attended(a) && (!a.is_asking() || who == a.parent) { must_save(vitals.core.Event { kind: "attended", agent: id.clone(), why: "you" })? } else {
+            if a.state != "needs_you" { tell(id, "need", "It has worked ${a.unattended} turns in a row without you. Send it a prompt if it should go on${if a.parent.is_empty() { "" } else { ", or tell its lead to" }}. `/settings alone 100` lets agents work longer without you.") }
+            // The results of its helpers come only once, so they wait for the answer instead.
+            if who != "helpers" { fail No { status: 409, message: "${a.name} has worked ${a.unattended} turns without the person and takes no more messages from agents${if a.parent.is_empty() { "" } else { " until the person writes to it or to its lead" }}" } }
+        }
     }
     if vitals.core.Hub.find(id) is .Some(a) { let _ = opened(a, who)? }
     let (busy, holds, asks, answers) = if vitals.core.Hub.find(id) is .Some(a) {

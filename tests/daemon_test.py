@@ -564,6 +564,38 @@ esac
         self.call("POST", f"/api/agents/{id}/prompt", {"text": "step"})
         self.assertEqual(self.wait(id, "idle")["unattended"], 0)
 
+    def test_a_word_to_the_lead_counts_for_its_helpers(self):
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.alone = 5\n")
+        lead, other = self.new("step"), self.new("step")
+        self.wait(lead, "idle")
+        helper = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": lead})[1]["id"]
+        below = self.call("POST", "/api/agents", {"dir": "/tmp", "prompt": "step", "parent": helper})[1]["id"]
+        say = lambda to, who: self.call("POST", f"/api/agents/{to}/prompt", {"text": "step", "from": who})[0]
+        for id, boss in ((helper, lead), (below, helper)):
+            self.wait(id, "idle")
+            while self.agent(id)["unattended"] < 5:
+                self.assertEqual(say(id, boss), 200)
+                self.wait(id, "idle")
+            # The lead was asked before this one began, so that word is not about it.
+            self.assertEqual(say(id, boss), 409)
+            self.assertIn("5 turns", self.wait(id, "needs_you")["doing"])
+        self.call("POST", f"/api/agents/{lead}/prompt", {"text": "step"})
+        self.wait(lead, "idle")
+        # Only its own lead may wake one that waits for the person.
+        self.assertEqual(say(helper, other), 409)
+        for id, boss in ((below, helper), (helper, lead)):
+            self.assertEqual(say(id, boss), 200)
+            self.assertEqual(self.wait(id, "idle")["unattended"], 1)
+        # That word counts once.
+        while self.agent(helper)["unattended"] < 5:
+            self.assertEqual(say(helper, lead), 200)
+            self.wait(helper, "idle")
+        self.assertEqual(say(helper, lead), 409)
+        # More turns count at once, also for one that waits already.
+        with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.alone = 50\n")
+        self.assertEqual(say(helper, lead), 200)
+        self.assertEqual(self.wait(helper, "idle")["unattended"], 6)
+
     def test_a_lead_hears_from_a_helper_after_the_person_answered_it(self):
         lead = self.new("step")
         self.wait(lead, "idle")
