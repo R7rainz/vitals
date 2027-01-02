@@ -772,7 +772,7 @@ Vitals runs it after each turn with changes. Only you can set it. It needs a Git
 
 <details><summary>More about undo</summary>
 
-It never touches your branch or what you staged, and it stops when somebody changed the same file since. When it takes back the work of several messages together, it says so.
+It never touches your branch or what you staged. It changes nothing when somebody changed the same file since, or when something it has no copy of stands in the place of a file. Then it says what. When it takes back the work of several messages together, it says so.
 
 </details>
 

@@ -112,6 +112,8 @@ struct Files {
     rules: Print
     /// Those whose permissions Git would forget: the permissions, a zero byte, the name and a zero byte.
     modes: str = ""
+    /// What nobody can read, as `git status` would name it, each followed by a zero byte.
+    closed: str = ""
 }
 
 /// Looks at everything in the project that is not in `left_out`, as `git status` names it: a folder with a `/` at the end. In doubt about links, other
@@ -125,7 +127,7 @@ fn look_at_files(root: str, left_out: str, to_end: bool) -> Files needs { std.sy
     while (to_end || !f.all.unsure) && (try folders.pop()).ok() is .Some(folder) {
         // What was deleted or renamed shows only in the time of its folder.
         if (try std.sys.Fs.lstat("$root/$folder")) is .Ok(info) { f.all.time(info) }
-        let found = std.sys.Fs.list_lossless("$root/$folder") catch { _ => { f.all.unsure = true; continue } }
+        let found = std.sys.Fs.list_lossless("$root/$folder") catch { e => { f.pass(folder, e); continue } }
         if !found.invalid.is_empty() { f.all.unsure = true }
         for x in found.entries {
             if x.name == ".git" {
@@ -133,7 +135,7 @@ fn look_at_files(root: str, left_out: str, to_end: bool) -> Files needs { std.sy
                 continue
             }
             let path = "$folder${x.name}"
-            let info = std.sys.Fs.lstat("$root/$path") catch { _ => { f.all.unsure = true; continue } }
+            let info = std.sys.Fs.lstat("$root/$path") catch { e => { f.pass(path, e); continue } }
             count += 1
             if count > MOST_FILES { f.all.unsure = true }
             let is_folder = info.kind is .Dir
@@ -147,13 +149,22 @@ fn look_at_files(root: str, left_out: str, to_end: bool) -> Files needs { std.sy
             } else {
                 if !(info.kind is .File) { f.all.unsure = true; continue }
                 f.all.put(path, info)
-                let mode = info.mode & 0o777
-                if mode != 0o644 && mode != 0o755 { f.modes.push("${mode >> 6 & 7}${mode >> 3 & 7}${mode & 7}\0$path\0") }
+                let mode = mode_of(info)
+                if mode != "644" && mode != "755" { f.modes.push("$mode\0$path\0") }
             }
         }
     }
     f
 }
+
+priv fn Files.pass(mut f: Files, path: str, e: std.sys.IoError) {
+    f.all.unsure = true
+    // What has gone since may come again in this turn.
+    if !(e.kind is .NotFound) { f.closed.push("$path\0") }
+}
+
+/// Its permissions as `chmod` takes them.
+fn mode_of(info: std.sys.Stat) -> str { "${info.mode >> 6 & 7}${info.mode >> 3 & 7}${info.mode & 7}" }
 
 /// Where the Git of a project keeps what belongs to this folder, and what all its copies share.
 priv fn git_folders(root: str) -> (str, str) needs { std.sys.Fs } {

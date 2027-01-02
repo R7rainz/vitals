@@ -112,7 +112,13 @@ priv fn Saves.save(s: Saves, was: Settled, starts: bool, again: bool) -> str nee
     let is_whole = specs == "."
     if starts || is_whole {
         let files = look_at_files(s.root, "${found.ignored}${found.nested}", starts)
-        if starts { s.note_modes(commit, files.modes)? }
+        if starts {
+            // Git only warns, and then every file would look like a new one of the turn that opens it.
+            if files.closed.starts_with("\0") { fail CopyError { message: "the folder of the project cannot be read" } }
+            s.note_modes(commit, files.modes)?
+            // What the turn finds when it opens such a folder is not its own work.
+            if !files.closed.is_empty() { write_saved(list, "${read_saved(list)?}${files.closed}")? }
+        }
         if is_whole { s.settle(was, starts, began, commit, found.ignored, files) }
     }
     commit
@@ -285,7 +291,11 @@ pub fn leave_out(home: str, a: vitals.core.Agent, before: str, after: str, files
     if tree == s.git(["rev-parse", "-q", "--verify", "$after^{tree}"])? { return after.clone() }
     let commit = s.git(["-c", "user.name=Vitals", "-c", "user.email=vitals@localhost", "commit-tree", tree, "-m", "Without what others changed"])?
     // An undo looks for the permissions under the name of the save point it goes back to.
-    if std.sys.Fs.exists("${s.store}/modes-$before") ?? true { write_saved("${s.store}/modes-$commit", read_saved("${s.store}/modes-$before")?)? }
+    if std.sys.Fs.exists("${s.store}/modes-$before") ?? true {
+        let (modes, own) = (read_saved("${s.store}/modes-$before")?.split("\0"), "")
+        for i in 0..modes.len() / 2 { if !files.contains(modes[i * 2 + 1]) { own.push("${modes[i * 2]}\0${modes[i * 2 + 1]}\0") } }
+        s.note_modes(commit, own)?
+    }
     commit
 }
 
@@ -410,7 +420,8 @@ priv fn found_by(status: str) -> Found {
         // Of the files that Git does not know yet it lists only other repositories as a folder.
         path = std.text.strip_prefix(entry, "?? ") ?? ""
         if path.ends_with("/") { out.nested.push("$path\0") } else { out.changed = true }
-        if entry.starts_with(" D") { out.gone = true }
+        // The first letter tells of our index, which is ahead of the newest save point when Vitals was killed between the two.
+        if entry.len() > 1 && entry[1..2] == "D" { out.gone = true }
     }
     out
 }
@@ -418,7 +429,7 @@ priv fn found_by(status: str) -> Found {
 fn Saves.git(s: Saves, args: Vec<str>) -> str needs { std.sys.Process } fails { CopyError } { run_git(s.command(args))? }
 
 /// File names exactly as they are, each followed by a zero byte.
-priv fn Saves.files(s: Saves, args: str) -> str needs { std.sys.Process } fails { CopyError } {
+fn Saves.files(s: Saves, args: str) -> str needs { std.sys.Process } fails { CopyError } {
     readable_names(run_git_exact(s.command([a.clone() for a in args.split(" ")]))?)?
 }
 

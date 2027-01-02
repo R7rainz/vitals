@@ -7,12 +7,24 @@ namespace vitals.daemon
 /// it removed or changed, or nothing when there was none.
 pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: str) -> str needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
     let s = open_saves(home, a)?
-    let files = s.differ(before, after)?
+    // Those that only `before` has are also in `gone`, and those that only `after` has in `new`.
+    let (files, gone, new): (Vec<str>, Set<str>, Vec<str>) = ([], Set.new(), [])
+    let parts = s.files("diff-tree -r -z --name-status $before $after")?.split("\0")
+    for i in 0..parts.len() / 2 {
+        files.push(parts[i * 2 + 1].clone())
+        if parts[i * 2] == "D" { let _ = gone.insert(parts[i * 2 + 1].clone()) }
+        if parts[i * 2] == "A" { new.push(parts[i * 2 + 1].clone()) }
+    }
+    if files.is_empty() { return "" }
+    let same = s.respelled(new, before)?
+    if !same.is_empty() { return take_back(home, a, leave_out(home, a, before, after, same)?, after, now)? }
     let later = s.differ(after, now)?
     let clash = [f.clone() for f in files if later.contains(f)]
     if !clash.is_empty() {
-        fail CopyError { message: "Nothing was undone, because these files were changed again since: ${vitals.engines.clip(std.text.join(clash, ", "), 500)}" }
+        fail CopyError { message: "Nothing was undone, because these files were changed again since: ${some_of(clash)}" }
     }
+    let blocked = s.blocked(files, gone)
+    if !blocked.is_empty() { fail CopyError { message: "Nothing was undone, because $blocked, then undo again" } }
     let kept = s.keep(files, "$home/undone", "${a.id}-${now[0..now.floor_char_boundary(12)]}") catch {
         CopyError { message } => fail CopyError { message: "Nothing was undone, because the files could not be copied to a safe place first: $message" }
     }
@@ -30,14 +42,129 @@ pub fn take_back(home: str, a: vitals.core.Agent, before: str, after: str, now: 
     // These are the names on the disk. On a Mac Git can spell one in another way, and then only the file itself is the same.
     let ids: Vec<std.sys.FileId> = []
     for f in files { if id_of("${s.root}/$f") is .Some(id) { ids.push(id) } }
+    let noted = (std.sys.Fs.read_text("${s.store}/opened-$after") ?? "").split("\0")
+    let opened: Map<str, str> = Map.new()
+    for i in 0..noted.len() / 2 { opened.insert(noted[i * 2 + 1].clone(), noted[i * 2].clone()) }
     for i in 0..modes.len() / 2 {
         let name = modes[i * 2 + 1].clone()
-        // Through a folder that is a link by now it would be another file.
-        if !files.contains(name) && !(id_of("${s.root}/$name") is .Some(id) && ids.contains(id) && !s.reachable(name).is_empty()) { continue }
+        if !files.contains(name) {
+            let info = std.sys.Fs.lstat("${s.root}/$name") ?? continue
+            let is_same = info.file_id() is .Some(id) && ids.contains(id)
+            // The turn changed only who may read it, and nobody changed that or what it says since.
+            let is_open = opened.get_cloned(name) == .Some(mode_of(info)) && !later.contains(name)
+            // Through a folder that is a link by now it would be another file.
+            if !(is_same || is_open) || s.reachable(name).is_empty() { continue }
+        }
         set_mode("${s.root}/$name", modes[i * 2]) catch { _ => fail CopyError { message: "The files are back, but the permissions of $name could not be" } }
     }
     kept
 }
+
+/// Notes the files that more may read or write than at `before`, where Git would forget that, right after the turn. Later nobody could tell them from
+/// what the person did since. Without the note an undo leaves them as they are. One that was closed meanwhile is never opened again.
+pub fn note_opened(home: str, a: vitals.core.Agent, before: str, after: str) needs { std.sys.Fs } {
+    let s = only_saves(home, a) ?? return
+    let modes = (std.sys.Fs.read_text("${s.store}/modes-$before") ?? "").split("\0")
+    let out = ""
+    for i in 0..modes.len() / 2 {
+        let info = std.sys.Fs.lstat("${s.root}/${modes[i * 2 + 1]}") ?? continue
+        let (old, now) = (std.num.parse_i64_radix(modes[i * 2], 8) ?? continue, info.mode.to_i64() & 0o777)
+        if info.kind is .File && (now & old) != now { out.push("${mode_of(info)}\0${modes[i * 2 + 1]}\0") }
+    }
+    if !out.is_empty() { write_saved("${s.store}/opened-$after", out) ?? () }
+}
+
+/// Those of `new` that are a file of `before` under another spelling. Where the disk takes `é` and `É` for one name, Git can take the second for a new file
+/// beside the first, and then to remove that is to remove the only one.
+priv fn Saves.respelled(s: Saves, new: Vec<str>, before: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { CopyError } {
+    if new.is_empty() { return [] }
+    let known: Map<str, str> = Map.new()
+    for name in s.files("ls-tree -r -z --name-only $before")?.split("\0") { known.insert(std.text.lower(name), name.clone()) }
+    let out: Vec<str> = []
+    for f in new {
+        let old = known.get_cloned(std.text.lower(f)) ?? continue
+        let info = std.sys.Fs.lstat("${s.root}/$f") ?? continue
+        // A file with two names on the disk is another matter: one of them can go.
+        if info.nlink == 1 && info.file_id() is .Some(id) && id_of("${s.root}/$old") is .Some(other) && id == other { out.push(f.clone()) }
+    }
+    out
+}
+
+/// What the undo itself takes away. On a Mac Git can spell a name in another way than the disk, and then only the file itself is the same.
+priv struct Going { names: Set<str>, ids: Set<std.sys.FileId> }
+
+priv fn Going.has(g: Going, root: str, path: str) -> bool needs { std.sys.Fs } {
+    g.names.contains(path) || (id_of("$root/$path") is .Some(id) && g.ids.contains(id))
+}
+
+/// How many folders one program is asked about. A system takes only so many words, and says no to all of them when there are more.
+const ASKED_AT_ONCE: u64 = 200
+
+/// Why Git could not put back all of `files`, or nothing. It would find out at one of them, with those before it done and some after it gone.
+/// `gone` are those that were there before the turn and not after it.
+priv fn Saves.blocked(s: Saves, files: Vec<str>, gone: Set<str>) -> str needs { std.sys.Fs, std.sys.Process } {
+    let going = Going { names: Set.new(), ids: Set.new() }
+    for f in files {
+        if gone.contains(f) { continue }
+        let _ = going.names.insert(f.clone())
+        if id_of("${s.root}/$f") is .Some(id) { let _ = going.ids.insert(id) }
+    }
+    // `writes` are the folders in which something will be written, from the top of the project.
+    let (taken, writes, looked): (Vec<str>, Set<str>, Set<str>) = ([], Set.new(), Set.new())
+    for f in files {
+        let parts = f.split("/")
+        let _ = parts.pop() ?? ""
+        if looked.insert(std.text.join(parts, "/")) {
+            // From the top down. The last folder that is there is the one.
+            let here = "."
+            for i in 0..=parts.len() {
+                let at = std.text.join(parts.slice(0, i), "/")
+                let info = std.sys.Fs.lstat("${s.root}/$at") ?? break
+                if !(info.kind is .Dir) {
+                    if !going.has(s.root, at) && !taken.contains(at) { taken.push(at) }
+                    break
+                }
+                if i > 0 { here = at }
+            }
+            let _ = writes.insert(here)
+        }
+        if gone.contains(f) && s.stays(f, going) { taken.push(f.clone()) }
+    }
+    if !taken.is_empty() { return "these took the place of earlier files and Vitals has no copy of what is in them: ${some_of(taken)}. Move them away" }
+    // Asked of the system, because whose a folder is decides as well: a container leaves some that belong to somebody else.
+    let (closed, asked): (Vec<str>, Vec<str>) = ([], [f.clone() for f in writes.items_view()])
+    let at: u64 = 0
+    while at < asked.len() {
+        let cmd = std.sys.command("/bin/sh")
+        cmd.args = ["-c", "cd \"$$0\" && for f; do [ -w \"./$$f\" ] && [ -x \"./$$f\" ] || printf '%s\\0' \"$$f\"; done", s.root.clone()]
+        cmd.args.append_move(asked.slice(at, std.num.min<u64>(at + ASKED_AT_ONCE, asked.len())))
+        // Where no program starts, Git does not either.
+        for f in (run_git_exact(cmd) ?? "").split("\0") { if !f.is_empty() { closed.push(f.clone()) } }
+        at += ASKED_AT_ONCE
+    }
+    if !closed.is_empty() { return "Vitals may not write in these folders: ${some_of(closed)}. Allow it" }
+    ""
+}
+
+/// Whether something is at `path` that the undo does not take away.
+priv fn Saves.stays(s: Saves, path: str, going: Going) -> bool needs { std.sys.Fs } {
+    let info = std.sys.Fs.lstat("${s.root}/$path") ?? return false
+    if !(info.kind is .Dir) { return !going.has(s.root, path) }
+    let folders: Vec<str> = [path.clone()]
+    while (try folders.pop()).ok() is .Some(folder) {
+        let inside = std.sys.Fs.list_lossless("${s.root}/$folder") ?? return true
+        // Git takes a folder away with the last file in it. One inside that is empty already would stay.
+        if !inside.invalid.is_empty() || (inside.entries.is_empty() && folder != path) { return true }
+        for x in inside.entries {
+            let at = "$folder/${x.name}"
+            let is_folder = if (try std.sys.Fs.lstat("${s.root}/$at")) is .Ok(i) { i.kind is .Dir } else { false }
+            if is_folder { folders.push(at) } else if !going.has(s.root, at) { return true }
+        }
+    }
+    false
+}
+
+priv fn some_of(names: Vec<str>) -> str { vitals.engines.clip(std.text.join(names, ", "), 500) }
 
 /// How long a copy made by an undo is kept.
 const KEPT_NS: i64 = 30 * 86_400_000_000_000

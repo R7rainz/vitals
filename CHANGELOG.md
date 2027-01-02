@@ -71,6 +71,11 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - When an ignored folder became a file, or an ignored file a folder, the changes of that message could not be undone. Now they can.
 - `/undo` no longer removes files from an ignored folder when that folder had taken the place of a file before the message you undo.
 - On a Mac, `/undo` no longer takes back what another agent wrote in the same folder when that one spelled the name of a file in another way, such as `readme` for `README`.
+- `/undo` takes back all that a message changed, or nothing and says what is in the way. Before, it could stop in the middle, with some of your files gone.
+- When a message only opened a private file to others, such as a key, `/undo` makes it private again.
+- When Vitals was ended while it noted your files, a later `/undo` could delete what now stood in the place of a file. It leaves that alone now.
+- `/undo` no longer deletes files in a folder that nobody could read until the message opened it.
+- On a Mac, `/undo` no longer deletes a file when the message only changed a letter such as `é` in its name to a capital one.
 - With very many agents at once on a busy computer, a window could go on showing one at work that had long finished. Vitals notices now when a window missed something, and the window brings itself up to date.
 - When you switch a chat to `plan` or `ask`, or take back `/trust`, a turn that runs now ends as it began. The chat says so, also of helpers, and after `/trust off` of other chats in the project. Stop ends it at once. Nothing after that turn can do more than you set: no repair after a failed check, and no agent that waits for its command in the background. That command runs on, and the agent hears when it has ended. Before, an agent could sometimes go on with its old rights.
 - An agent no longer misses a result of its helpers when you write to a helper that has just finished, when the agent gives that helper more work or writes to it while it works for you, or when you had stopped the agent. A helper that waits for another one now also starts when you stopped a server that the other one had left running.
