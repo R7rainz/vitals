@@ -112,7 +112,13 @@ priv fn Saves.save(s: Saves, was: Settled, starts: bool, again: bool) -> str nee
     let is_whole = specs == "."
     if starts || is_whole {
         let files = look_at_files(s.root, "${found.ignored}${found.nested}", starts)
-        if starts { s.note_modes(commit, files.modes)? }
+        if starts {
+            // Git only warns, and then every file would look like a new one of the turn that opens it.
+            if files.closed.starts_with("\0") { fail CopyError { message: "the folder of the project cannot be read" } }
+            s.note_modes(commit, files.modes)?
+            // What the turn finds when it opens such a folder is not its own work.
+            if !files.closed.is_empty() { write_saved(list, "${read_saved(list)?}${files.closed}")? }
+        }
         if is_whole { s.settle(was, starts, began, commit, found.ignored, files) }
     }
     commit
