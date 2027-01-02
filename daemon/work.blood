@@ -537,7 +537,9 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
             }
             if e.kind == "tool" {
                 r.pause = FIRST_LOOK_MS
-                r.next_look = std.num.min(r.next_look, vitals.core.now_ms() + r.pause)
+                // One that is late already has to see this step too.
+                let now = vitals.core.now_ms()
+                r.next_look = std.num.min(std.num.max(r.next_look, now), now + r.pause)
             }
             if e.kind == "done" && e.why == vitals.core.ANSWERED {
                 // It had gone on by itself in that moment, and reads the prompt next.
@@ -557,9 +559,10 @@ priv fn run_runner(turn: vitals.engines.Turn, began: Vec<vitals.accounts.Holder>
     // gives its number free.
     let stuck = ""
     if !r.kept && ended is .Some(e) && e.kind != "error" { forget_running(home, r.now.agent) } else { stuck = end_running(home, r.now, r.child.pid().to_u64()) }
-    let Runner { child, awake, .. } = move r
-    let_sleep(move awake)
-    let exit = child.wait()?
+    let Runner { child, .. } = move r
+    let exit = try child.wait()
+    Queue.runner_went()
+    let exit = exit?
     // It ended without having read the prompt, so that goes to a new one. While no account is free it waits like any other.
     if mine > 0 && stuck.is_empty() && !(ended is .Some(e) && e.kind == "paused") {
         tell_behind_ended(turn.agent, "The end of Claude Code")

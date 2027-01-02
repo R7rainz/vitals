@@ -55,6 +55,9 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - Over the box it says "next" until it was read, then it stands in the chat. After you changed the mode, the model or the effort it still waits for the next turn, and so does a command such as `/review`. `/undo` says so when it takes back the work of several messages together.
 - An agent starts sooner after you press Enter. What Vitals notes about your files before each message, for `/undo`, takes fewer steps, and several at once.
 - Agents of a team can talk while they work. A message is read after the current step, not only after the whole turn.
+- Helpers work longer on their own. When nobody has written to a team, each helper still stops after 25 turns and asks you, and now a word to the lead counts for all its helpers. `/settings alone 100` sets another number, from 5 to 1000.
+- Vitals needs less memory while many agents work: one small program keeps your Mac awake for all of them, and no longer one for each.
+- The first page no longer reads thousands of old chats of jcode and Claude Code to find one of this folder. It looks at the newest 100, and the list still shows them all.
 - When you change the mode while an agent works, the last row says both until that turn ends, such as `auto, then plan`. Before, it said `plan` at once, though the turn still ended in `auto`. The chat also names the helpers that end their turn in the old mode.
 
 ### Repaired

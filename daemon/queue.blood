@@ -47,6 +47,11 @@ pub shareable service Queue {
     /// Waits until the last thread that waited for a job has got one, so that another is needed for what the person sends next. `false` once
     /// the daemon is closing.
     fn needs_thread() -> bool;
+    /// A runner began, or is gone.
+    fn runner_came();
+    fn runner_went();
+    /// Waits until that changed, and says how many there are now. `.None` once the daemon is closing.
+    fn runners() -> Option<u64>;
     /// The thread that took a job of `agent` is done with it, or gave it back. It has to call `take` next: nobody else looks for a waiting
     /// job.
     fn free(agent: str);
@@ -151,6 +156,7 @@ struct QueueState {
     counted: Set<str> = []
     /// Threads that wait for a job.
     idle: u64 = 0
+    runners: u64 = 0
     /// The newest `Job.note_id`.
     notes: u64 = 0
     /// Whose turn waits for the person.
@@ -333,10 +339,12 @@ priv fn QueueState.put_back(mut s: QueueState, job: Job) -> bool {
 pub layer Queue.Live: Queue {
     let line: std.sync.Channel<bool> = new_words()
     let hands: std.sync.Channel<bool> = new_words()
+    let changes: std.sync.Channel<bool> = new_words()
     let commands: std.sync.Channel<Job> = new_line()
     let state: std.sync.Shared<std.sync.Mutex<QueueState>> = new_state()
     defer release_words(move line)
     defer release_words(move hands)
+    defer release_words(move changes)
     defer release_line(move commands)
 
     fn submit(job: Job) -> bool {
@@ -367,6 +375,18 @@ pub layer Queue.Live: Queue {
         }
     }
     fn needs_thread() -> bool { (try hands.recv()).is_ok() }
+    fn runner_came() {
+        std.sync.Shared.with_mutex(state, { mut s => s.runners += 1 })
+        let _ = changes.try_send(true)
+    }
+    fn runner_went() {
+        std.sync.Shared.with_mutex(state, { mut s => s.runners = std.u64.saturating_sub(s.runners, 1) })
+        let _ = changes.try_send(true)
+    }
+    fn runners() -> Option<u64> {
+        if (try changes.recv()).is_err() { return .None }
+        .Some(std.sync.Shared.with_mutex(state, { s => s.runners }))
+    }
     fn free(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.free(agent) }) }
     fn asks_person(agent: str) { if std.sync.Shared.with_mutex(state, { mut s => s.asks_person(agent) }) { let _ = line.try_send(true) } }
     fn goes_on(agent: str) { std.sync.Shared.with_mutex(state, { mut s => s.goes_on(agent) }) }
@@ -485,6 +505,7 @@ pub layer Queue.Live: Queue {
         std.sync.Shared.with_mutex(state, { mut s => s.closed = true })
         std.sync.Channel.close(line)
         std.sync.Channel.close(hands)
+        std.sync.Channel.close(changes)
         std.sync.Channel.close(commands)
     }
 
