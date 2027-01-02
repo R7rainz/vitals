@@ -472,7 +472,9 @@ test "a report that a message overtook comes again when its own turn fails too, 
 test "whatever way turns end, a request that stood before an overtaken report, and that report, are told to an engine that says something" {
     let full = vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account is free") }
     let ends: Vec<Vec<vitals.core.Event>> = [[past("say", "Good"), past("done", "Finished")], [past("say", "Good"), past("error", "Failed")]]
-    for end in [past("error", "Failed"), ended(vitals.core.NEXT), ended(CUT_OFF), full] { ends.append_move([[end.clone()], [past("session", ""), end.clone()]]) }
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT), ended(CUT_OFF)] { ends.append_move([[end.clone()], [past("session", ""), end.clone()]]) }
+    // An engine that had begun before that has them in its conversation, and another account is told all of it.
+    ends.push([full])
     for first in ends {
         for second in ends {
             let events: Vec<vitals.core.Event> = [past("user", "Bread"), ended(vitals.core.NEXT), past("user", "Paint"), past("error", "Failed"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }]
@@ -533,5 +535,14 @@ test "a request that was cut off and let go on is told when no account is free a
         let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Older", from.clone()), ended(CUT_OFF), past("user", vitals.core.GO_ON), vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account is free") }, past("user", "Next")]
         let told = with_unread("Next", events)
         assert told.contains("Paint") && told.contains("Older")
+    }
+}
+
+test "what came in while work waited is not told again when that work had begun and waits once more" {
+    for end in [past("paused", "No connection"), vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account is free") }] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), past("session", ""), end.clone(), waits("Use blue", "you")]
+        assert resume_prompt(events).contains("Use blue")
+        events.append_cloned([past("user", vitals.core.GO_ON), past("session", ""), end.clone()])
+        assert !resume_prompt(events).contains("Use blue")
     }
 }
