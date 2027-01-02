@@ -4266,11 +4266,9 @@ seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "argumen
         self.answer(asks, "yes", question=question)
         self.wait(asks, "idle")
         self.assertEqual([r["answer"] for r in runs()], ["allow"])
-        # With that the person used it, so it stays until they close it.
+        # Now that it is done, the yes of the person is no reason to keep it.
         status, answer = self.call("POST", f"/api/agents/{asks}/close?by={lead}")
-        self.assertEqual((status, self.closed(asks)), (409, ""), answer)
-        self.assertIn("has used", answer["error"])
-        self.assertEqual(self.call("POST", f"/api/agents/{asks}/close"), (200, {"closed": 1}))
+        self.assertEqual((status, self.closed(asks)), (200, lead), answer)
 
     def test_a_lead_hears_of_a_question_that_the_person_closed(self):
         lead = self.wait(self.new("step"), "idle")["id"]

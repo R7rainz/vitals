@@ -27,6 +27,8 @@ pub struct Beside {
     pub follows: bool = false
     /// When the person last did something in this pane.
     pub touched: u64 = 0
+    /// The person went to another chat in it. Kept once its own is closed, because the list then moves on by itself.
+    pub away: bool = false
     /// The settings are known, so what the person wants is too.
     pub ready: bool = false
     /// Helpers that had their pane, or their mention, in this turn. One that the person closed does not come back.
@@ -64,6 +66,7 @@ fn App.open_beside(mut a: App, id: str) {
 fn App.tend_panes(mut a: App) {
     if a.beside.busy || !(a.link is .Online) || !a.beside.ready { return }
     if !a.beside.mark.is_empty() {
+        if a.start is .Named { word } && a.find(word) is .Some(i) { a.beside.away = a.cursor != a.agents[i].id }
         if a.is_done_here() {
             a.beside.busy = true
             a.calls.push(.Leave)
@@ -91,8 +94,11 @@ fn App.tend_panes(mut a: App) {
     }
 }
 
-/// Whether the person is at work in this pane: with a key or a click a moment ago, or with words that are not sent yet.
-fn App.is_in_use(a: App) -> bool { a.beside.touched > 0 && (!a.box.input.is_empty() || !vitals.core.has_passed(a.beside.touched, a.now, REST_MS)) }
+/// Whether the person is at work in this pane: with another chat, a key or a click a moment ago, words that are not sent yet, or something open
+/// that waits for them.
+fn App.is_in_use(a: App) -> bool {
+    a.beside.away || a.beside.touched > 0 && (!a.box.input.is_empty() || a.has_open() || !vitals.core.has_passed(a.beside.touched, a.now, REST_MS))
+}
 
 /// Whether the helper in this pane has finished and nobody uses the pane.
 priv fn App.is_done_here(a: App) -> bool {
@@ -101,8 +107,6 @@ priv fn App.is_done_here(a: App) -> bool {
     // Closed or deleted.
     let i = a.find(word) ?? return true
     let x = a.agents[i]
-    // The person went to another chat in it.
-    if a.cursor != x.id { return false }
     let (busy, _) = a.helpers_of(x.id)
     // Whoever used the pane may have asked for what just came.
     let stay = if a.beside.touched > 0 { REST_MS } else { STAY_MS }

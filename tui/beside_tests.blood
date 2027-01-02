@@ -209,6 +209,27 @@ test "a pane that the person used closes too, a minute after they and the helper
     assert leaves_at(mut gone, 151_000)
 }
 
+test "a pane stays while another chat is read in it, also once its own is closed, and while something is open" {
+    let app = pane_app("auto Rex 1", vitals.core.Agent { updated: 100_000, ..pane_helper("one", "idle") })
+    app.write()
+    app.beside.touched = 100_000
+    app.cursor = "lead"
+    assert !leaves_at(mut app, 300_000)
+    let _ = app.on_msg(frame("agent", std.json.encode(vitals.core.Agent { closed: "lead", last_seq: 9, updated: 300_000, ..pane_helper("one", "idle") })))
+    assert !leaves_at(mut app, 900_000)
+    // What the daemon hears, and what an update hands on.
+    assert app.shown() == "lead" && app.is_in_use()
+    let login = pane_app("auto Rex 1", vitals.core.Agent { updated: 100_000, ..pane_helper("one", "idle") })
+    login.beside.touched = 100_000
+    login.login = .Some(Login { id: "", view: vitals.daemon.LoginView { id: "", is_new: true } })
+    assert !leaves_at(mut login, 900_000)
+    login.login = .None
+    login.typing = .Some(tui.TextInputState.single_line())
+    assert !leaves_at(mut login, 900_000)
+    login.typing = .None
+    assert leaves_at(mut login, 900_000)
+}
+
 /// `/pane` in a terminal without panes, on a computer with this setup.
 priv fn without_panes(setup: vitals.panes.Setup) -> App {
     let app = beside_app(vitals.panes.Place {}, [])

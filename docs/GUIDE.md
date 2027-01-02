@@ -703,7 +703,7 @@ The second line switches one off. A kind can also have a `prompt` with extra ins
 
 - A pane is the whole app on that chat, so you can type to it, and it stays until you close it.
 - It works in Rex, tmux, WezTerm, Zellij and Kitty (with `allow_remote_control` and `listen_on` set). Esc and then `P` does the same, in the list and in Ctrl+G too.
-- `/settings panes auto` gives the helpers of the open chat a pane by themselves, two at a time (`panes_most`). Such a pane closes a few seconds after the helper is done. One that you used stays a minute longer, and as long as words of yours are not sent or you look at another chat in it. A helper that failed or asks you something keeps its pane. `ask` only tells you that a helper works. When the terminal opens none, the helper works on, and Vitals asks again after a minute, then more and more rarely.
+- `/settings panes auto` gives the helpers of the open chat a pane by themselves, two at a time (`panes_most`). Such a pane closes a few seconds after the helper is done. One that you used stays a minute longer, and as long as words of yours are not sent, something is open in it, or you look at another chat in it. A helper that failed or asks you something keeps its pane. `ask` only tells you that a helper works. When the terminal opens none, the helper works on, and Vitals asks again after a minute, then more and more rarely.
 - **Your terminal has no panes?** `/pane` offers to set up tmux. It shows the command, such as `brew install tmux`, runs it only after your yes, and then goes on in tmux with the same chat. `v` after Esc shows chats side by side without any of that.
 
 </details>
