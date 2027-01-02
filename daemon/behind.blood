@@ -49,9 +49,19 @@ fn start_runner(turn: vitals.engines.Turn, setup: str, began: Vec<vitals.account
     }
 }
 
-fn Runner.look_if_due(mut r: Runner) needs { vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    if vitals.core.now_ms() < r.next_look { return }
-    let seen = vitals.core.look(r.child.pid().to_u64(), r.now.seen)
+fn Runner.look_if_due(mut r: Runner) needs { Monitor, vitals.core.Hub, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let now = vitals.core.now_ms()
+    if now < r.next_look { return }
+    let rows = match Monitor.processes(now) {
+        .Here { rows } => rows
+        .Comes => return
+        .Take => {
+            let rows = vitals.core.process_table()
+            Monitor.listed(now, rows)
+            rows
+        }
+    }
+    let seen = vitals.core.look(rows, r.child.pid().to_u64(), r.now.seen)
     if seen != r.now.seen {
         r.now.seen = seen
         keep_running(vitals.core.Hub.home(), r.now)

@@ -26,6 +26,16 @@ test "the load of the agents holds all they started, and Vitals is the daemon wi
     assert loads_of(tasks_in(table), 99, 10) is .None && tasks_in("garbage\n1 2 3").is_empty()
 }
 
+test "one look at the processes serves all runners that are due, and a failed one holds up nobody for long" {
+    provide { std.sys.Host, Monitor.Live } {
+        assert Monitor.processes(10_000) is .Take && Monitor.processes(10_050) is .Comes
+        Monitor.listed(10_000, vitals.core.process_table())
+        assert Monitor.processes(10_100) is .Here { rows } && !rows.is_empty()
+        assert Monitor.processes(10_000 + TABLE_MS) is .Take && Monitor.processes(10_200) is .Comes
+        assert Monitor.processes(10_000 + TABLE_MS + TAKING_MS) is .Take
+    }
+}
+
 test "the computer is looked at only when somebody asks, and not again within five seconds" {
     provide { std.sys.Host } {
         provide { Monitor.Live } {
