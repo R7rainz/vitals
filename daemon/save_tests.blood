@@ -393,6 +393,28 @@ test "an undo asks about every folder, also when there are more than it asks one
     }
 }
 
+test "an undo closes a private file that the turn only opened, unless the person changed it since" {
+    provide { std.sys.Host } {
+        for (since, mode) in [("", "600"), ("chmod 640 key", "640"), ("echo mine > key", "644")] {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = "${tmp.path()}/home"
+            let a = saves_agent(tmp.path())?
+            let _ = saves_sh(a.dir, "for f in key other theirs mine; do echo one > $$f; done; chmod 600 key other theirs; chmod 640 mine")?
+            let start = said(try save_files(home, a, true))
+            // Another agent changed `theirs` meanwhile, and the person closed `mine`.
+            let _ = saves_sh(a.dir, "echo two > work; chmod 644 key; echo two > theirs; chmod 644 theirs; chmod 600 mine")?
+            let after = said(try save_files(home, a, false))
+            let before = said(try leave_out(home, a, start, after, ["theirs"]))
+            note_opened(home, a, before, after)
+            // Nobody but the person did this one.
+            let _ = saves_sh(a.dir, "chmod 644 other; $since")?
+            let _ = said(try take_back(home, a, before, after, said(try save_files(home, a, true))))
+            assert saves_sh(a.dir, "cat work theirs; mode key other theirs mine")? == "one\ntwo\n$mode\n644\n644\n600"
+        }
+    }
+}
+
 test "permissions come back also when the disk spells a name in another way than Git" {
     provide { std.sys.Host } {
         let tmp = std.test.TempDir.with_prefix("vitals")?

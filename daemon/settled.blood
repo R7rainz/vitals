@@ -147,13 +147,16 @@ fn look_at_files(root: str, left_out: str, to_end: bool) -> Files needs { std.sy
             } else {
                 if !(info.kind is .File) { f.all.unsure = true; continue }
                 f.all.put(path, info)
-                let mode = info.mode & 0o777
-                if mode != 0o644 && mode != 0o755 { f.modes.push("${mode >> 6 & 7}${mode >> 3 & 7}${mode & 7}\0$path\0") }
+                let mode = mode_of(info)
+                if mode != "644" && mode != "755" { f.modes.push("$mode\0$path\0") }
             }
         }
     }
     f
 }
+
+/// Its permissions as `chmod` takes them.
+fn mode_of(info: std.sys.Stat) -> str { "${info.mode >> 6 & 7}${info.mode >> 3 & 7}${info.mode & 7}" }
 
 /// Where the Git of a project keeps what belongs to this folder, and what all its copies share.
 priv fn git_folders(root: str) -> (str, str) needs { std.sys.Fs } {

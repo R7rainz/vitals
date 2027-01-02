@@ -3135,8 +3135,10 @@ out(type="result", is_error=False, result="Done")
         repo, _ = self.project()
         with open(f"{repo}/ports", "w") as f:
             f.write("1\n2\n3\n1\n2\n3\n")
-        os.chmod(f"{repo}/ports", 0o600)
-        id = self.in_project(repo, "sh sed -i.bak '1s/1/7/' ports && rm ports.bak")
+        open(f"{repo}/key", "w").close()
+        for name in ("ports", "key"):
+            os.chmod(f"{repo}/{name}", 0o600)
+        id = self.in_project(repo, "sh sed -i.bak '1s/1/7/' ports && rm ports.bak && chmod 644 key")
         self.wait(id, "idle")
         change = self.events(id, "changed")[0]["seq"]
         with open(f"{repo}/ports", "a") as f:
@@ -3148,7 +3150,7 @@ out(type="result", is_error=False, result="Done")
             f.truncate(12)
         self.call("POST", f"/api/agents/{id}/undo", {"seq": change})
         self.wait(id, "idle")
-        self.assertEqual((self.read(f"{repo}/ports")[0], os.stat(f"{repo}/ports").st_mode & 0o777), ("1", 0o600))
+        self.assertEqual((self.read(f"{repo}/ports")[0], *[os.stat(f"{repo}/{name}").st_mode & 0o777 for name in ("ports", "key")]), ("1", 0o600, 0o600))
         self.assertEqual(self.call("POST", f"/api/agents/{id}/undo", {"seq": 2**64 - 1})[0], 422)
 
     def test_an_undo_where_nobody_may_write_changes_nothing_and_says_so(self):
