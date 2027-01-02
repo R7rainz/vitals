@@ -105,7 +105,7 @@ def login():
 class Tool:
     """One program in a profile of its own."""
     def __init__(self, name, *words, **more):
-        self.profile = Profile()
+        self.name, self.profile = name, Profile()
         project(self.profile)
         self.cmd, env = TOOLS[name](self.profile)
         self.cmd += words
@@ -119,7 +119,10 @@ class Tool:
     def open(self):
         """A new window, and `(first text, ready for typing)` in milliseconds."""
         w = self.window()
-        return w, w.opens()
+        try:
+            return w, w.opens()
+        except AssertionError as e:
+            raise AssertionError(f"{self.name}: {e}")
 
     def call(self, path, body=None):
         with open(f"{self.profile.dir}/v/key") as f:
@@ -167,7 +170,7 @@ def said(text):
 
 
 def at_rest():
-    count, names = runs(10), installed(TOOLS)
+    count, names, lost = runs(10), installed(TOOLS), []
     seen = {n: [[] for _ in range(7)] for n in names}
     for run in range(count):
         said(f"rest, run {run + 1} of {count}")
@@ -202,6 +205,9 @@ def at_rest():
             for name, t in tools.items():
                 seen[name][6].append((t.profile.seconds() - before[name]) * 1000)
                 keep("rest", name, processor_ms_in_a_minute=seen[name][6][-1])
+        except Exception as e:  # all are open together, so this run ends for all of them. What it has measured before counts
+            broke_off("rest", "all", e)
+            lost.append(f"Run {run + 1} broke off. {str(e).splitlines()[0]}")
         finally:
             for t in tools.values():
                 t.profile.end()
@@ -210,6 +216,8 @@ def at_rest():
           {n: [cell(v, " ms") for v in s[:4]] for n, s in seen.items()})
     table(f"At rest, all processes, {how}", ["Memory, 1 window", "Memory, 5 windows", "Processor time in a minute, 5 windows"],
           {n: [cell(s[4], " MB", 1), cell(s[5], " MB", 1), cell(s[6], " ms")] for n, s in seen.items()})
+    print("\n".join(lost), flush=True)
+    assert not lost, f"{len(lost)} of {count} runs did not finish"
 
 
 def settling():
@@ -252,8 +260,11 @@ def long_chat():
                 assert time.time() < end, f"the long chat is not open:\n{w.text()[-600:]}"
                 rest([w], 0.5)
             rest([w], 120)
-            background, = [p for p in t.profile.processes() if p != w.pid]
-            for name, pid in zip(seen, (w.pid, background)):
+            background, end = [], time.time() + 10
+            while len(background) != 1:  # a process of a moment, such as `ps`, can be there too
+                assert time.time() < end, f"more than one process stays in the background: {background}"
+                background = [p for p in t.profile.processes() if p != w.pid]
+            for name, pid in zip(seen, (w.pid, *background)):
                 now = budget_test.memory(pid)
                 seen[name][0].append(budget_test.highest(pid)), seen[name][1].append(now)
                 keep("long", name, memory_highest_mb=seen[name][0][-1], memory_after_2_minutes_mb=now)
