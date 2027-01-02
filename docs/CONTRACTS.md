@@ -612,8 +612,8 @@ lead's. A chat that comes back from the deleted ones is open too, with an `opene
 
 A lead closes a helper with `stop_helper` once that has finished. On one that works, the first call stops it and drops its reminder, and a
 second one closes it. Refused, with the reason, for a helper that works, waits, asks something, failed or was cut off, whose check fails, that
-has a reminder or an automation, that the person has open, or that they ever used themselves: wrote to it, opened it, brought it back from the
-deleted chats, changed its name or settings, or undid what it did. An app says what it shows with a shared lock on
+has a reminder or an automation, that the person has open, or that answered them less than a minute ago. What they did with it before is no
+reason. A pane that Vitals opened by itself holds its chat open only while the person uses it, see `is_in_use` in `tui/beside.blood`. An app says what it shows with a shared lock on
 `<home>/agents/<id>/.shown.lock`, so a crash of either side leaves nothing behind. In the same way `.typed.lock` there, or in `<home>` for a chat
 that has not begun, says that unsent text stands in its box, and an app that opens leaves that text in `drafts.json` to it. A second
 app's text for the same chat lies there under `<id>~1`, with `.typed~1.lock`, and each app takes away only its own. When a lead is faster than that lock, the app opens the chat

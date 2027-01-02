@@ -66,6 +66,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
+- The pane of a helper closes when its work is done, also when you wrote or clicked in it, and its lead can close such a helper. Before, one key from you kept both open for good. While you use the pane, it stays.
 - A new file in a folder that held only ignored files is now part of what a turn changed: you see it, `/undo` removes it and a review looks at it.
 - When an ignored folder became a file, or an ignored file a folder, the changes of that message could not be undone. Now they can.
 - `/undo` no longer removes files from an ignored folder when that folder had taken the place of a file before the message you undo.

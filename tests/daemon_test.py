@@ -4160,7 +4160,7 @@ exit 1
         self.plan(agent=plans)
         with open(f"{self.home}/agents/{seen}/.shown.lock", "w") as window:
             fcntl.flock(window, fcntl.LOCK_SH)
-            for id, why in ((failed, "failed"), (asks, "asks the person"), (theirs, "has used"), (seen, "has step open"),
+            for id, why in ((failed, "failed"), (asks, "asks the person"), (theirs, "has just answered the person"), (seen, "has step open"),
                             (wakes, "has a reminder"), (plans, "runs by itself"), (stranger, "not one of your helpers")):
                 status, answer = self.call("POST", f"/api/agents/{id}/close?by={lead}")
                 self.assertEqual((status, self.closed(id)), (409, ""), answer)
@@ -4174,35 +4174,25 @@ exit 1
             self.assertIn(why, answer["error"])
             self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
 
-    def test_what_the_person_did_with_a_helper_keeps_it_open(self):
+    def test_what_the_person_did_with_a_helper_does_not_keep_it_open(self):
         repo, _ = self.project()
         lead = self.wait(self.new("step"), "idle")["id"]
-        opened, back, named, plain = (self.helper(lead, "step") for _ in range(4))
+        opened, back, named = (self.helper(lead, "step") for _ in range(3))
         undone = self.helper(lead, "edit", dir=repo)
-        for id in (opened, back, named, plain, undone):
+        for id in (opened, back, named, undone):
             self.wait(id, "idle")
         by_lead = lambda id: self.call("POST", f"/api/agents/{id}/close?by={lead}")
-        self.assertEqual((by_lead(opened)[0], by_lead(back)[0]), (200, 200))
+        self.assertEqual(by_lead(opened)[0], 200)
         self.call("POST", f"/api/agents/{opened}/open")
         self.call("DELETE", f"/api/agents/{back}")
         # Whoever brings a closed chat back wants to see it.
         self.assertEqual((self.bring_back(back).get("closed", ""), self.closed(back)), ("", ""))
         self.call("POST", f"/api/agents/{named}", {"name": "Mine"})
         self.undo(undone, self.events(undone, "changed")[0]["seq"])
-        # New work from the lead changes nothing about it, and neither does a restart.
-        self.call("POST", f"/api/agents/{back}/prompt", {"text": "step", "from": lead})
-        self.assertTrue(self.until(lambda: self.agent(back)["turns"] == 2 and self.agent(back)["state"] == "idle"))
-        self.assertEqual(self.agent(back)["asked_by"], lead)
-        self.assertTrue(self.until(lambda: self.agent(lead)["state"] == "idle"))
-        self.proc.send_signal(signal.SIGKILL), self.proc.wait(), self.start()
-        for id in (opened, back, named, undone):
+        self.assertIn("has just answered the person", by_lead(back)[1]["error"])
+        for id in (opened, named, undone):
             status, answer = by_lead(id)
-            self.assertEqual((status, self.closed(id)), (409, ""), answer)
-            self.assertIn("has used", answer["error"])
-        self.assertEqual(self.call("POST", f"/api/agents/{opened}/close"), (200, {"closed": 1}))
-        # Another mode for the lead goes on to its helpers. With that nobody has used them.
-        self.call("POST", f"/api/agents/{lead}", {"mode": "ask"})
-        self.assertEqual((self.agent(plain)["mode"], by_lead(plain)[0]), ("ask", 200))
+            self.assertEqual((status, self.closed(id)), (200, lead), answer)
 
     def test_a_lead_cannot_close_a_helper_whose_check_fails(self):
         repo, _ = self.project()
@@ -4280,11 +4270,9 @@ seen["answer"] = json.loads(ask(3, "tools/call", {"name": "allow_step", "argumen
         self.answer(asks, "yes", question=question)
         self.wait(asks, "idle")
         self.assertEqual([r["answer"] for r in runs()], ["allow"])
-        # With that the person used it, so it stays until they close it.
+        # Now that it is done, the yes of the person is no reason to keep it.
         status, answer = self.call("POST", f"/api/agents/{asks}/close?by={lead}")
-        self.assertEqual((status, self.closed(asks)), (409, ""), answer)
-        self.assertIn("has used", answer["error"])
-        self.assertEqual(self.call("POST", f"/api/agents/{asks}/close"), (200, {"closed": 1}))
+        self.assertEqual((status, self.closed(asks)), (200, lead), answer)
 
     def test_a_lead_hears_of_a_question_that_the_person_closed(self):
         lead = self.wait(self.new("step"), "idle")["id"]

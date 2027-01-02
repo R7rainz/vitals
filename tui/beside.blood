@@ -4,6 +4,8 @@ namespace vitals.tui
 
 /// How long the last words of a finished helper stay in its pane.
 const STAY_MS: u64 = 5000
+/// Without a key or a click for this long nobody uses a pane any more.
+const REST_MS: u64 = 60_000
 /// Between two looks for a free place beside the lead.
 const PLACE_MS: u64 = 2000
 /// After the terminal opened none. Perhaps nothing is on a screen then, such as with a closed lid, so it is asked again. One that never can
@@ -23,8 +25,10 @@ pub struct Beside {
     pub mark: str = ""
     /// This app goes on for an older one, see follow.blood.
     pub follows: bool = false
-    /// The person did something in this pane, so it is theirs now.
-    pub touched: bool = false
+    /// When the person last did something in this pane.
+    pub touched: u64 = 0
+    /// The person went to another chat in it. Kept once its own is closed, because the list then moves on by itself.
+    pub away: bool = false
     /// The settings are known, so what the person wants is too.
     pub ready: bool = false
     /// Helpers that had their pane, or their mention, in this turn. One that the person closed does not come back.
@@ -62,6 +66,7 @@ fn App.open_beside(mut a: App, id: str) {
 fn App.tend_panes(mut a: App) {
     if a.beside.busy || !(a.link is .Online) || !a.beside.ready { return }
     if !a.beside.mark.is_empty() {
+        if a.start is .Named { word } && a.find(word) is .Some(i) { a.beside.away = a.cursor != a.agents[i].id }
         if a.is_done_here() {
             a.beside.busy = true
             a.calls.push(.Leave)
@@ -89,16 +94,24 @@ fn App.tend_panes(mut a: App) {
     }
 }
 
+/// Whether the person is at work in this pane: with another chat, a key or a click a moment ago, words that are not sent yet, or something open
+/// that waits for them.
+fn App.is_in_use(a: App) -> bool {
+    a.beside.away || a.beside.touched > 0 && (!a.box.input.is_empty() || a.has_open() || !vitals.core.has_passed(a.beside.touched, a.now, REST_MS))
+}
+
 /// Whether the helper in this pane has finished and nobody uses the pane.
 priv fn App.is_done_here(a: App) -> bool {
     let .Named { word } = a.start else { return false }
-    if a.beside.touched || !a.beside.mark.starts_with("auto") { return false }
+    if a.is_in_use() || !a.beside.mark.starts_with("auto") { return false }
     // Closed or deleted.
     let i = a.find(word) ?? return true
     let x = a.agents[i]
     let (busy, _) = a.helpers_of(x.id)
+    // Whoever used the pane may have asked for what just came.
+    let stay = if a.beside.touched > 0 { REST_MS } else { STAY_MS }
     // One that failed, was cut off or asks something waits for the person.
-    x.state is "idle" | "stopped" && !x.cut_off && x.wakes == 0 && busy == 0 && vitals.core.has_passed(x.updated, a.now, STAY_MS)
+    x.state is "idle" | "stopped" && !x.cut_off && x.wakes == 0 && busy == 0 && vitals.core.has_passed(x.updated, a.now, stay)
 }
 
 /// What came of `OpenPane`.
