@@ -152,8 +152,11 @@ priv fn pane_app(mark: str, x: vitals.core.Agent) -> App {
 }
 
 /// Whether it closes when nothing happens for a minute.
-priv fn closes(mut a: App) -> bool {
-    a.fit(80, 24, 60_000)
+priv fn closes(mut a: App) -> bool { leaves_at(mut a, 60_000) }
+
+/// Whether it closes when nothing happens until `now`.
+priv fn leaves_at(mut a: App, now: u64) -> bool {
+    a.fit(80, 24, now)
     if !a.calls.contains(.Leave) { return false }
     a.on_msg(.Answer { call: .Leave, text: "" }) is .Quit
 }
@@ -168,17 +171,42 @@ test "a pane closes by itself once its helper is done and nobody uses it" {
         let busy = pane_app("auto Rex 1", pane_helper("one", state))
         assert !closes(mut busy)
     }
-    // The person asked for this one, or typed in it.
+    // The person asked for this one.
     let kept = pane_app("kept Rex 1", done)
     assert !closes(mut kept)
-    let used = pane_app("auto Rex 1", done)
-    used.beside.touched = true
-    assert !closes(mut used)
     // A new prompt came in the last moment.
     let late = pane_app("auto Rex 1", done)
     late.fit(80, 24, 60_000)
     let _ = late.on_msg(frame("agent", std.json.encode(vitals.core.Agent { turns: 2, last_seq: 9, ..pane_helper("one", "working") })))
     assert late.on_msg(.Answer { call: .Leave, text: "" }) is .Redraw
+}
+
+test "a pane that the person used closes too, a minute after they and the helper are done, and never under their hands" {
+    let app = pane_app("auto Rex 1", vitals.core.Agent { updated: 100_000, ..pane_helper("one", "idle") })
+    app.write()
+    app.now = 90_000
+    let _ = app.on_event(.Paste { span: std.bytes.Span { off: 0, len: 1 } }, std.bytes.of_str("x").view_of())
+    assert app.beside.touched == 90_000 && !app.box.input.is_empty()
+    // Words that are not sent.
+    assert !leaves_at(mut app, 900_000)
+    key(mut app, terminal.KEY_BACKSPACE)
+    app.beside.touched = 90_000
+    // The answer came after the last key, and has its time.
+    assert !leaves_at(mut app, 155_000)
+    app.beside.touched = 150_000
+    assert !leaves_at(mut app, 205_000)
+    // Another chat in the same pane.
+    let one = app.cursor.clone()
+    app.cursor = "other"
+    assert !leaves_at(mut app, 900_000)
+    app.cursor = one
+    assert leaves_at(mut app, 211_000)
+    // Its lead closed the chat, and nobody uses the pane any more.
+    let gone = pane_app("auto Rex 1", pane_helper("one", "idle"))
+    gone.beside.touched = 90_000
+    gone.now = 151_000
+    let _ = gone.on_msg(frame("agent", std.json.encode(vitals.core.Agent { closed: "lead", last_seq: 9, updated: 150_900, ..pane_helper("one", "idle") })))
+    assert leaves_at(mut gone, 151_000)
 }
 
 /// `/pane` in a terminal without panes, on a computer with this setup.

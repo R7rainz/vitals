@@ -2,6 +2,9 @@
 /// anybody gives it work. Deleting is something else, see agents.blood.
 namespace vitals.daemon
 
+/// So long an answer to the person stays before a lead may close its chat.
+const READ_MS: u64 = 60_000
+
 @derive(std.Json)
 struct Closed { closed: u64 }
 
@@ -57,8 +60,8 @@ priv fn close(id: str, by: str) needs { vitals.core.Hub, Notices, http.SseHub, s
     must_save(vitals.core.Event { kind: "closed", agent: id.clone(), why: by.clone(), text: if by == "you" { "Closed" } else { "Closed by its lead" } })?
 }
 
-/// Why lead `by` may not close `h`, empty when it may. What the person may still want to see stays until they close it themselves.
-priv fn why_stays(h: vitals.core.Agent, by: str) -> str needs { Schedule, vitals.core.Hub, Queue, std.sys.Fs } {
+/// Why lead `by` may not close `h`, empty when it may. What the person should still see stays until they close it themselves.
+priv fn why_stays(h: vitals.core.Agent, by: str) -> str needs { Schedule, vitals.core.Hub, Queue, std.sys.Fs, std.sys.Clock } {
     let home = vitals.core.Hub.home()
     if h.parent != by { return "${h.name} is not one of your helpers" }
     // First, because a turn may wait for the answer and then counts as working too.
@@ -69,11 +72,8 @@ priv fn why_stays(h: vitals.core.Agent, by: str) -> str needs { Schedule, vitals
     if h.proof == "not_proved" { return "The check of ${h.name} fails, and the person should see that" }
     if h.wakes > 0 { return "${h.name} has a reminder" }
     if Schedule.all().any({ x => x.agent == h.id }) { return "Something runs by itself in ${h.name}" }
-    // They wrote to it, opened it, brought it back, gave it a name or took back what it did. All but the last say so in `why`.
-    let theirs = vitals.core.kept_events(home, h.id, std.u64.MAX, { e =>
-        if (e.why == "you" && e.kind != "closed") || (e.kind == "done" && e.text.starts_with(UNDONE)) { .Some(vitals.core.Event { kind: e.kind.clone() }) } else { .None }
-    }) catch { _ => return "The history of ${h.name} cannot be read" }
-    if h.asked_by == "you" || !theirs.is_empty() { return "The person has used ${h.name} themselves" }
+    // What the person did with it once is no reason: a closed chat loses nothing, and opens again. They may still be about to read an answer.
+    if h.asked_by == "you" && !vitals.core.has_passed(h.updated, vitals.core.now_ms(), READ_MS) { return "${h.name} has just answered the person" }
     if vitals.core.is_shown(home, h.id) { return "The person has ${h.name} open" }
     ""
 }
