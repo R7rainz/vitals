@@ -26,7 +26,8 @@ computer of GitHub, in your own fork too.
 ## How it is measured
 
 - **In turns.** Each run measures all programs, then the next run begins. A slow minute hits all of them. In `rest` and `settle` all are open at the same time, and
-  in `rest` another one begins each time. Everywhere else one is measured after the other.
+  in `rest` another one begins each time. Everywhere else one is measured after the other, Vitals
+  first.
 - **Middle, lowest and highest.** Ten runs at rest, three with a model. One that did not finish stands in the table as that.
 - **Everything counts.** Each program gets a throwaway folder whose name is in its environment. By that name the script finds every process
   that belongs to it, also those that cut themselves loose, such as the background part of Vitals and of jcode.
@@ -37,11 +38,13 @@ computer of GitHub, in your own fork too.
   names every program that still fell by more than 5%, whoever that helps.
 - **A long chat** is Vitals alone and no comparison: a chat of 6 MB whose last answer has 1 MB. `long` tells the most it ever took, as the
   system counts it, and what is left after 2 minutes.
-- **First text** is when 20 letters are on the screen. **Ready for typing** is when a letter that is typed shows.
+- **First text** is when 20 letters are on the screen. **Ready for typing** is when a letter that is typed shows. The script types one
+  every 30 ms, so this can be up to 30 ms too high for a program that is not ready at once. Here that was jcode.
 - **First start** means that nothing of the program runs yet. **Later** means that it was open before, so the background part of Vitals
   and jcode is running. Claude Code has none.
 - **A typed letter** is timed from the key to its picture in the terminal's stream, 100 letters a run, each a different one.
-- **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words, so what
+- **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words, the last answer one
+  word every 20 ms, which is about 1.2 s of each time. What
   is left is the program's own time: from Enter to the first word, ten commands in a row, and 5, 12 and 50 windows with 20 commands each. With a
   Claude login Vitals runs Claude Code instead, which this does not show. Vitals saves the project before a turn, so that `/undo` works.
 - **Processor time** is what all processes use in one minute with five windows open and nobody typing.
@@ -57,17 +60,19 @@ computer of GitHub, in your own fork too.
 
 Compare Vitals with "no add-ons". "As installed" is only there to show what add-ons cost.
 
-With a real task, Vitals and Claude Code use the same login, model and words. Three things to know:
+With a real task, Vitals and Claude Code use the same login, model and words. Four things to know:
 
 - Vitals starts Claude Code for each turn, so its memory comes on top. That is counted here.
 - Vitals' first page looks for old chats of Claude Code to go on with, and this login may have many. That memory is counted too.
+- Vitals tells Claude Code to leave out traffic it does not need (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`). Claude Code alone runs as it comes, and the
+  clock stops when it ends. That was about 0.9 s a turn when we measured it, as much as the whole lead with five agents.
 - Vitals has one window open, as a person would. Claude Code runs as `claude -p`, without any window, which is the least it can use.
 
 jcode is not in `work`, so nothing here compares it on a real task with a real model.
 
 ## What came out
 
-2027-01-02, Apple M5 with 10 cores and 16 GB, macOS 27.3, on battery, load 1 to 2 before each part. Vitals 0.1.2, jcode 1.12.2, Claude Code 2.1.358. The
+2027-01-02, Apple M5 with 10 cores and 16 GB, macOS 27.3, on battery, load 1 to 2 before each part. Vitals 0.1.2 (`953045b`), jcode 1.12.2, Claude Code 2.1.358. The
 middle of all runs, with the lowest and the highest behind it. **Bold** is the best of a column, without "as installed".
 
 Ten runs at rest:
@@ -79,6 +84,15 @@ Ten runs at rest:
 | Claude Code, no add-ons | 100 ms (68 to 113) | 103 ms (61 to 109) | 103 ms (61 to 109) | 54.5 MB (53.7 to 58.5) | 278.8 MB (275.2 to 371.4) | 284 ms (255 to 1,063) |
 | Claude Code, as installed | 187 ms (148 to 192) | 175 ms (157 to 200) | 175 ms (157 to 200) | 196.9 MB (194.1 to 200.9) | 985.6 MB (979.8 to 992.3) | 525 ms (483 to 2,066) |
 
+Is a minute enough? For jcode not quite. Memory after 1, 2 and 3 minutes of rest, one run of `settle`. Here the five windows came to the one that had rested:
+
+| | 1 window | 5 windows |
+|---|---:|---:|
+| Vitals | **7.3, 7.3, 6.8 MB** | **19.1, 19.0, 19.0 MB** |
+| jcode | 56.8, 48.0, 45.1 MB | 56.8, 56.4, 56.8 MB |
+| Claude Code, no add-ons | 59.2, 59.1, 59.2 MB | 276.9, 274.4, 274.3 MB |
+| Claude Code, as installed | 196.3, 195.6, 195.4 MB | 986.5, 986.1, 984.1 MB |
+
 One agent and the made-up model, three runs. **Here jcode is faster**, most of all to the first word:
 
 | | Enter to first word, new chat | Enter to first word, later | Last word shown after it was sent | 10 commands in a row |
@@ -86,19 +100,20 @@ One agent and the made-up model, three runs. **Here jcode is faster**, most of a
 | Vitals | 282 ms (277 to 289) | 140 ms (131 to 147) | **24 ms** (5 to 36) | 346 ms (344 to 350) |
 | jcode | **43 ms** (42 to 43) | **24 ms** (20 to 25) | 76 ms (55 to 90) | **238 ms** (217 to 242) |
 
-Many agents and the made-up model, 20 commands each, three runs. About the same time, less memory and less than half of the processor time:
+Many agents and the made-up model, 20 commands each, three runs. Less memory and less than half of the processor time. **jcode is 3 to 5% faster**
+in all nine pairs:
 
 | | Time | Memory, highest | Memory, middle | Processor time |
 |---|---:|---:|---:|---:|
-| 5, Vitals | 2.7 s (2.7 to 2.8) | **57 MB** (57 to 57) | **44 MB** (43 to 48) | **2.3 s** (2.2 to 2.3) |
-| 5, jcode | 2.7 s (2.7 to 2.7) | 81 MB (81 to 81) | 81 MB (81 to 81) | 5.6 s (5.5 to 5.7) |
+| 5, Vitals | 2.75 s (2.74 to 2.75) | **57 MB** (57 to 57) | **44 MB** (43 to 48) | **2.3 s** (2.2 to 2.3) |
+| 5, jcode | **2.66 s** (2.66 to 2.67) | 81 MB (81 to 81) | 81 MB (81 to 81) | 5.6 s (5.5 to 5.7) |
 | 12, Vitals | 4.1 s (4.1 to 4.2) | **137 MB** (136 to 137) | **93 MB** (93 to 98) | **6.0 s** (6.0 to 6.3) |
 | 12, jcode | **4.0 s** (4.0 to 4.0) | 153 MB (151 to 153) | 149 MB (148 to 151) | 15.2 s (15.0 to 15.2) |
 | 50, Vitals | 13.7 s (13.4 to 14.0) | **432 MB** (414 to 434) | **363 MB** (319 to 380) | **29.8 s** (27.6 to 30.2) |
 | 50, jcode | **13.0 s** (13.0 to 13.0) | 533 MB (530 to 535) | 523 MB (523 to 523) | 76.6 s (75.3 to 79.3) |
 
-One small fault repaired with Claude Haiku 5.5, three runs. All three programs got all of them right. **With one agent Vitals takes more memory**, because
-Claude Code runs under it:
+One small fault repaired with Claude Haiku 5.5, three runs. All three programs got all of them right. **With one agent and with five Vitals takes more
+memory** than Claude Code without add-ons, because that runs under it:
 
 | | Time | Memory, highest | Tokens read | Price |
 |---|---:|---:|---:|---:|
@@ -111,14 +126,23 @@ Claude Code runs under it:
 
 Before the first answer the agent reads 11,146 tokens with Vitals, 21,020 with Claude Code without add-ons, and 37,522 as installed.
 
-A typed letter shows after 0.3 ms in a new chat of Vitals, 1.0 ms in one of jcode, 1.5 ms in one of Claude Code. After 250 requests Vitals takes 1.0 ms.
-Nobody sees a difference there.
+A typed letter until it shows, 300 letters each. The slowest ones were slower in Vitals:
+
+| | Middle | 19 of 20 within | Slowest |
+|---|---:|---:|---:|
+| Vitals, new chat | **0.3 ms** | **0.6 ms** | 8.3 ms |
+| Vitals, after 250 requests | 1.0 ms | 1.3 ms | 9.9 ms |
+| jcode, new chat | 1.0 ms | 1.5 ms | **2.5 ms** |
+| Claude Code, no add-ons, new chat | 1.5 ms | 2.5 ms | 4.5 ms |
 
 With a chat of 6 MB the app of Vitals took 64 MB at most and 11 MB two minutes later, and its background part 8 MB.
 
-What did not go well: the first run of the part at rest broke off, and so did several more. A window of jcode stayed blank when it opened more than a minute
-after the first start in an empty home. We do not know why, and it says nothing about jcode in daily use. Since then one and five windows are
-measured apart, and only the ten runs that came after this change stand above. The long chat was measured again too, after a repair of the script.
+What did not go well: the part at rest. At first the four other windows came to the one that had rested, and a window of jcode often stayed blank when it
+opened more than a minute after the first start in an empty home. Of 27 runs 19 broke off, 4 finished and 4 we stopped by hand. Two of these series ran at
+the same time by mistake. We do not know why jcode's window stayed blank, and it says nothing about jcode in daily use. In those tries jcode took 107 MB with
+one window (32 to 121), against 41 in the table, and we do not know why either. Vitals took 7.1 MB in both. Since then one and five windows are measured
+apart, and only the ten runs after this change stand above. The long chat was measured again too, after a repair of the script. All the rest comes from the
+run before, and what changed since touches only how windows open.
 
 ## What the README promises, and what proves it
 
