@@ -1170,7 +1170,7 @@ vitals.keys.next = "l"
 | Setting | What it does | Default |
 |---|---|---|
 | `slots` | How many of the agents that other agents and automations start work at once, 1 to 64. After `vitals restart` | 8 |
-| `alone` | How many turns in a row an agent works for other agents before it waits for a word from you, 5 to 1000. What you write to a lead counts for its helpers too | 25 |
+| `alone` | How many turns in a row an agent works for other agents before it waits for a word from you, 5 to 1000. What you write to a lead counts for its helpers too. An agent can change it only with your yes | 25 |
 | `model` | The model for new agents | the account's own |
 | `effort` | The effort for new agents | the account's own |
 | `mode` | The mode of new chats: `auto`, `plan` or `ask`. An agent cannot change this one, not even with your yes | auto |

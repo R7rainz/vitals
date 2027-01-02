@@ -254,7 +254,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
         "closed" => a.closed = e.why.clone()
         "attended" => {
             a.unattended = 0
-            a.word_at = e.ts
+            // The time of that word and not of now, so that it counts once whatever the clock does.
+            a.word_at = std.num.parse_u64(e.detail) ?? e.ts
         }
         "user" => {
             a.turns += 1
@@ -271,7 +272,8 @@ pub fn Agent.apply(mut a: Agent, e: Event) {
                 a.tasks = 0
             }
             // The person asked for every run of an automation, so its count starts anew.
-            if e.why == "you" { a.word_at = e.ts }
+            // Going on with another account or connection is no new word.
+            if e.why == "you" && e.account.is_empty() { a.word_at = e.ts }
             a.unattended = if e.why == "you" { 0 } else if e.why.starts_with("automation:") { 1 } else { a.unattended + 1 }
             a.state = "queued"
             a.after = []

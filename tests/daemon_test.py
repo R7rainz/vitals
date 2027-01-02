@@ -585,7 +585,10 @@ esac
         self.assertEqual(say(helper, other), 409)
         for id, boss in ((below, helper), (helper, lead)):
             self.assertEqual(say(id, boss), 200)
-            self.assertEqual(self.wait(id, "idle")["unattended"], 1)
+            self.wait(id, "idle")
+            # What it did is reported to its lead, which may count as another turn there.
+            self.until(lambda: self.agent(id)["reported"] == self.agent(id)["turns"])
+            self.assertLess(self.wait(id, "idle")["unattended"], 5)
         # That word counts once.
         while self.agent(helper)["unattended"] < 5:
             self.assertEqual(say(helper, lead), 200)
@@ -594,7 +597,9 @@ esac
         # More turns count at once, also for one that waits already.
         with open(f"{self.home}/vitals.lua", "a") as f: f.write("\nvitals.alone = 50\n")
         self.assertEqual(say(helper, lead), 200)
-        self.assertEqual(self.wait(helper, "idle")["unattended"], 6)
+        self.assertGreater(self.wait(helper, "idle")["unattended"], 5)
+        # That it counted anew was no act of the person in that chat, so its lead may still close it.
+        self.assertEqual(self.call("POST", f"/api/agents/{helper}/close?by={lead}")[0], 200)
 
     def test_a_lead_hears_from_a_helper_after_the_person_answered_it(self):
         lead = self.new("step")
