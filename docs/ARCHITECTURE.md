@@ -145,6 +145,17 @@ A pane of the terminal runs the whole app, `vitals resume <id>`, with the same d
 crash of either side, and why an agent never has two. Nobody closes a pane from outside: the app in it ends, and the terminal takes it away.
 Only the app opens panes. There is no tool and no HTTP call for it, so an agent cannot.
 
+## Save points
+
+Before and after each turn `daemon/save.blood` saves the files of the project in a Git store of our own, in the agent's folder. The person's
+repository is only read. What the two differ in is the change of the turn, and an undo (`daemon/undo.blood`) touches nothing else.
+
+To start Git costs more than to look at a thousand files. So `daemon/settled.blood` first compares names, permissions, sizes, inodes and times
+with the last full save, and the rules, `HEAD`, index and object folders of the project's Git with those at its start. When all is the same, the
+last save point still holds and no program starts. In doubt it is a full save: for anything changed less than two seconds before that save, for
+links, other repositories inside, folders nobody can read, borrowed object stores, more than 30,000 files, and the first turn after Vitals starts.
+A new case that cannot be told from outside belongs on that list.
+
 ## When Vitals or the computer dies
 
 1. Every event is flushed to the disk before anyone sees it. The end of a turn, a prompt and other landmarks are pushed

@@ -318,6 +318,11 @@ start one.
 - **A rule about folders with a dot was dropped because the tests refused it, and that was a hole.** The tests stood in such a folder themselves: `TempDir` names
   its folders `.vitals…`, and `TMPDIR` can lie below one as well. Where a dot counts, a test makes its project in `/tmp` under a plain name. When a safety rule
   and a test disagree, look at where the test stands before the rule goes.
+- **On a Mac a private file was open to all after an undo, when its name had an accent.** Git joins a letter and its accent, the disk keeps them apart, and a
+  name that only changed its case stays the old one for Git. `std.sys.Fs.resolve` gives back what you wrote. Names from Git compare with names from Git, and
+  with any other only by the file itself (`id_of`).
+- **An undo took files that its turn had not made.** `git status` says nothing of an ignored folder as long as the index holds a file of that name.
+  So the list of what a turn may not touch lacked it. When something was deleted, ask for what is ignored again after `git add`.
 - **Old output never came back, and the window said that Vitals is not running.** It had asked for 2,000 events at once, and our own client gives up an answer
   after 8 to 10 MB, with the same error as when nobody listens. What can be long is asked for in parts, half as much after each failure, and one piece that
   never comes is passed over. Test it with a stand-in that drops every answer above a size.

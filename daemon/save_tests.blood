@@ -108,7 +108,7 @@ test "the first file that is tracked although a rule ignores it is saved from th
         let _ = saves_sh(a.dir, "echo out > .gitignore; mkdir out; echo 1 > out/kept; echo 1 > out/left")?
         let _ = said(try save_files(home, a, true))
         let _ = saves_sh(a.dir, "git add -f out/kept")?
-        let before = said(try save_files(home, a, true, root_known(home, a)))
+        let before = said(try save_files(home, a, true, root_of(home, a)?))
         let _ = saves_sh(a.dir, "echo 2 > out/kept; echo 2 > out/left")?
         assert said(try changed_files(home, a, before, said(try save_files(home, a, false)))) == "M\tout/kept"
     }
@@ -202,7 +202,7 @@ test "a remembered Git that is gone, broken or a folder is looked up again" {
         let home = "${tmp.path()}/home"
         let a = saves_agent(tmp.path())?
         let first = said(try save_files(home, a, true))
-        let file = "$home/agents/${a.id}/saves/program"
+        let file = "$home/git-program"
         let right = std.sys.Fs.read_text(file)?
         assert right.ends_with("/git")
         let _ = saves_sh(tmp.path(), "mkdir folder; echo 'exit 1' > broken; chmod +x broken; echo text > no-program")?
@@ -279,5 +279,81 @@ test "commands side by side answer in their order, and neither much output, many
         // A file name may begin or end with a space.
         assert next_of(mut all)? == " x " && (try next_of(mut all)) is .Err(e) && e.message.starts_with("Git could not be started")
         assert (try next_of(mut all)).is_err()
+    }
+}
+
+test "a new file in a folder that had only ignored files is part of the change" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "echo '*.log' > .gitignore; mkdir logs; echo mine > logs/a.log")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "echo new > logs/notes; echo more >> logs/a.log")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "A\tlogs/notes"
+    }
+}
+
+test "an ignored folder that becomes a file, or the other way round, does not end the save points" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        let _ = saves_sh(a.dir, "printf 'built\ntool\n' > .gitignore; mkdir built; echo secret > built/x; echo secret > tool")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "rm -r built tool; echo 1 > built; mkdir tool; echo 1 > tool/x; echo two > work")?
+        let after = said(try save_files(home, a, false))
+        assert said(try changed_files(home, a, before, after)) == "M\twork"
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "cat work built tool/x")? == "one\n1\n1"
+    }
+}
+
+test "an undo leaves alone what is in an ignored folder that took the place of a file before its turn" {
+    provide { std.sys.Host } {
+        for by_turn in [true, false] {
+            let tmp = std.test.TempDir.with_prefix("vitals")?
+            defer std.test.TempDir.close_quiet(move tmp)
+            let home = "${tmp.path()}/home"
+            let a = saves_agent(tmp.path())?
+            let change = "rm data; mkdir data; echo mine > data/mine"
+            let _ = saves_sh(a.dir, "echo data/ > .gitignore; echo old > data; git add .; git commit -qm two")?
+            // So that the next turn starts without Git, from what the end of this one noted.
+            if by_turn { grow_old() }
+            let _ = said(try save_files(home, a, true))
+            if by_turn {
+                let _ = saves_sh(a.dir, change)?
+                grow_old()
+            }
+            let _ = said(try save_files(home, a, false))
+            if !by_turn { let _ = saves_sh(a.dir, change)? }
+            let before = said(try save_files(home, a, true))
+            let _ = saves_sh(a.dir, "echo none > .gitignore")?
+            let after = said(try save_files(home, a, false))
+            let _ = said(try take_back(home, a, before, after, after))
+            assert saves_sh(a.dir, "cat .gitignore data/mine")? == "data/\nmine"
+        }
+    }
+}
+
+test "permissions come back also when the disk spells a name in another way than Git" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let home = "${tmp.path()}/home"
+        let a = saves_agent(tmp.path())?
+        // On a Mac Git makes one letter of a letter and its accent, and does not see that only the case of a name changed.
+        let names = "k=$$(printf 'u\\314\\210.key')"
+        let _ = saves_sh(a.dir, "$names; echo one > \"$$k\"; echo one > Case.key; chmod 600 \"$$k\" Case.key")?
+        let _ = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "mv Case.key case.key")?
+        let before = said(try save_files(home, a, true))
+        let _ = saves_sh(a.dir, "$names; echo two > \"$$k\"; echo two > case.key")?
+        let after = said(try save_files(home, a, false))
+        let _ = said(try take_back(home, a, before, after, after))
+        assert saves_sh(a.dir, "$names; cat \"$$k\" case.key; mode \"$$k\" case.key")? == "one\none\n600\n600"
     }
 }

@@ -32,6 +32,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Changed
 
+- In a Git project answers begin sooner and use less of your computer, most of all in large projects and when a message changes no files.
 - Open windows need much less of the processor: while an agent works, while another chat works, and when a chat is long. A window that stays open for days also takes less memory. What old, folded steps printed is read from the disk again when you open or search them, which can take a moment in a long chat.
 - The whole path of the folder and its Git branch stand with the name of the chat now, and are no longer cut in the last row. When the agent works somewhere else, you see that place: `works in ~/shop-login   branch fix/login   worktree`. The lists of agents say it too.
 - More of the window is for the chat. The margins are half as wide, and up to 8 blank rows around the title, the message box and the last row are gone.
@@ -65,6 +66,10 @@ Long conversations made short, your MCP servers, and your files and commands rig
 
 ### Repaired
 
+- A new file in a folder that held only ignored files is now part of what a turn changed: you see it, `/undo` removes it and a review looks at it.
+- When an ignored folder became a file, or an ignored file a folder, the changes of that message could not be undone. Now they can.
+- `/undo` no longer removes files from an ignored folder when that folder had taken the place of a file before the message you undo.
+- On a Mac, `/undo` no longer takes back what another agent wrote in the same folder when that one spelled the name of a file in another way, such as `readme` for `README`.
 - With very many agents at once on a busy computer, a window could go on showing one at work that had long finished. Vitals notices now when a window missed something, and the window brings itself up to date.
 - When you switch a chat to `plan` or `ask`, or take back `/trust`, a turn that runs now ends as it began. The chat says so, also of helpers, and after `/trust off` of other chats in the project. Stop ends it at once. Nothing after that turn can do more than you set: no repair after a failed check, and no agent that waits for its command in the background. That command runs on, and the agent hears when it has ended. Before, an agent could sometimes go on with its old rights.
 - An agent no longer misses a result of its helpers when you write to a helper that has just finished, when the agent gives that helper more work or writes to it while it works for you, or when you had stopped the agent. A helper that waits for another one now also starts when you stopped a server that the other one had left running.
