@@ -22,17 +22,22 @@ works, who is done and who needs you.
 
 ## Check the vitals
 
-At rest, on the same Mac, on the same afternoon. The lowest number wins.
+The same Mac, the same morning, nothing else running. The lowest number wins.
 
-| | First text on the screen | One window | Five windows |
+| At rest | First text on the screen | One window | Five windows |
 |---|---:|---:|---:|
-| **Vitals** | **18 ms** | **7 MB** | **17 MB** |
-| jcode 1.12.0 | 92 ms | 37 MB | 82 MB |
-| Claude Code 2.1.358 | 440 ms | 50 MB | 249 MB |
+| **Vitals** | **18 ms** | **7 MB** | **19 MB** |
+| jcode 1.12.2 | 31 ms | 41 MB | 75 MB |
+| Claude Code 2.1.358 | 103 ms | 55 MB | 279 MB |
 
-<sub>Middle of three runs on a busy computer, 2026-12-30, with nothing asked of a model. Vitals and jcode with empty profiles, their
-background part already running. With a Claude login, Vitals runs Claude Code underneath while an agent answers or waits for your
-yes, and that memory comes on top. <a href="docs/PROOF.md">Measure it yourself, and see what proves each promise below</a>.</sub>
+| 50 agents at work, 20 commands each | Time | Most memory | Processor time | First word, one agent |
+|---|---:|---:|---:|---:|
+| **Vitals** | 13.7 s | **432 MB** | **30 s** | 140 ms |
+| jcode 1.12.2 | **13.0 s** | 533 MB | 77 s | **24 ms** |
+
+<sub>An M5 with 16 GB, 2027-01-02. Middle of ten runs at rest and three at work, with a made-up model that answers at once. With a Claude login, Vitals
+runs Claude Code underneath while an agent answers or waits for your yes, and that memory comes on top. <a href="docs/PROOF.md#what-came-out">All
+numbers, also where Vitals is slower, and how to measure it yourself</a>.</sub>
 
 ## What it does about the usual trouble
 
