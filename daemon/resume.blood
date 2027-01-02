@@ -317,6 +317,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             "say" | "tool" => {
                 m.given = []
                 m.told = []
+                m.due = []
             }
             // It ended before its engine began, so nobody has read them.
             "stopped" | "error" => {
@@ -324,12 +325,12 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // than lost.
                 let told = std.mem.take(mut m.told)
                 // After a failure the person sends that one again, but not what was told with it: they do not see that this failed too. Nor does
-                // anybody send the results of helpers again.
-                if e.kind == "error" && m.asked.len() > 0 {
+                // anybody send the results of helpers again. Work that waits for an account goes on with that one by itself.
+                if (e.kind == "error" || pauses) && m.asked.len() > 0 {
                     let own = m.asked[m.asked.len() - 1].clone()
                     told = told.filter { w => w != own || w.1 == "helpers" }
                 }
-                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error") && !told.is_empty()
+                let unheard = (e.why == vitals.core.NEXT || e.why == CUT_OFF || e.kind == "error" || pauses) && !told.is_empty()
                 if unheard { m.given = move told }
                 if !ends_short(e) { room = e.why == vitals.core.NEXT || unheard }
                 m.given.append_cloned(m.left)
@@ -343,6 +344,7 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             } else if !ends_short(e) {
                 m.given = []
                 m.told = []
+                m.due = []
                 m.asked = []
                 room = false
             }
@@ -351,7 +353,10 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
         // That turn is over, and theirs comes next. Unless the line was cleared: then they go with the next prompt.
         if pauses || ends || (e.kind == "done" && !ends_short(e)) {
             let over = std.mem.take(mut m.behind)
-            if pauses || asks || (e.kind == "stopped" && e.why != vitals.core.NEXT) { m.left.append_move(over) } else {
+            if pauses || asks || (e.kind == "stopped" && e.why != vitals.core.NEXT) {
+                m.left.append_move(over)
+                m.due = []
+            } else {
                 // As with any turn: told until its engine has done something.
                 m.told.append_move(over.filter { w => w.1 == "helpers" })
                 m.given.append_move(over)
@@ -390,7 +395,10 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                 // One of them can be this very prompt.
                 let said = vitals.core.told(e.text, e.detail)
                 for i in 0..m.left.len() { if m.left[i].0 == said { let _ = try m.left.remove(i); break } }
-                m.due = if vitals.core.is_go_on(e) { [] } else { m.left.clone() }
+                // With what a prompt before it was to bring, when no engine has done anything since.
+                m.due = m.due.filter { w => w.0 != said && !m.left.contains(w) }
+                m.due.append_cloned(m.left)
+                if vitals.core.is_go_on(e) { m.due = [] }
                 let own = (said.clone(), e.why.clone(), e.mode.clone())
                 if vitals.core.is_go_on(e) {
                     m.told = m.asked.filter { w => !m.left.contains(w) }

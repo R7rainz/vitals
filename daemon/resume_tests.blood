@@ -468,3 +468,24 @@ test "a report that a message overtook comes again when its own turn fails too, 
         }
     }
 }
+
+test "whatever way turns end, a request that stood before an overtaken report, and that report, are told to an engine that says something" {
+    let full = vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account is free") }
+    let ends: Vec<Vec<vitals.core.Event>> = [[past("say", "Good"), past("done", "Finished")], [past("say", "Good"), past("error", "Failed")]]
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT), ended(CUT_OFF), full] { ends.append_move([[end.clone()], [past("session", ""), end.clone()]]) }
+    for first in ends {
+        for second in ends {
+            let events: Vec<vitals.core.Event> = [past("user", "Bread"), ended(vitals.core.NEXT), past("user", "Paint"), past("error", "Failed"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }]
+            let heard = ""
+            for (prompt, end) in [("Milk", first.clone()), ("Done", second.clone())] {
+                // After a cut, or without an account, nothing in the line goes on.
+                if events.any({ e => e.why == CUT_OFF || e.kind == "need" }) { break }
+                if end[0].kind == "say" { heard.push(with_unread(prompt, events)) }
+                events.append_cloned(end)
+            }
+            events.push(past("user", "Next"))
+            heard.push(with_unread("Next", events))
+            assert heard.contains("Bread") && heard.contains("Done")
+        }
+    }
+}
