@@ -29,7 +29,7 @@ pub shareable service Hub {
     fn take_ready(parent: str) -> Vec<(Agent, str)>;
     /// The parent knows how the newest turn of this helper ends, so `collect` does not repeat it.
     fn heard(id: str);
-    /// What `collect` returned is on record for the parent, so a restart need not bring it again.
+    /// What `collect` returned, or was due before a restart, is on record for the parent, so it need not come again.
     fn told(helpers: Vec<Agent>);
     /// Could not be told what `collect` returned, so it comes again.
     fn not_told(helpers: Vec<Agent>);
@@ -169,9 +169,18 @@ pub layer Hub.Live(home: str, agents: Vec<Agent>): Hub needs { std.sys.Fs, std.s
     }
 
     fn told(helpers: Vec<Agent>) {
-        std.sync.Shared.with_mutex(state, { s =>
+        std.sync.Shared.with_mutex(state, { mut s =>
             // With a full disk the parent may hear it again after a restart. That is better than never.
-            for h in helpers { if s.agents.get_cloned(h.id) is .Some(a) { save_agent(home, a) ?? () } }
+            for h in helpers {
+                let a = s.agents.get_cloned(h.id) ?? continue
+                // Nothing came since, so all that it owed is told.
+                if a.last_seq == h.last_seq {
+                    a.reported = a.turns
+                    a.unheard = []
+                    s.agents.insert(a.id.clone(), a.clone())
+                }
+                save_agent(home, a) ?? ()
+            }
         })
     }
 
