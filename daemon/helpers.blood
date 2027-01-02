@@ -96,14 +96,18 @@ pub fn wait_for(h: vitals.core.Agent, ids: Vec<str>, task: str) needs { vitals.c
     must_save(vitals.core.Event { kind: "waits", agent: h.id.clone(), text: "Waits for ${std.text.join(names, " and ")}", detail: task.clone(), call: std.text.join(known, " "), mode: h.mode.clone() })?
 }
 
+/// At the end of the first row about a helper whose command still runs.
+pub const HEARS_AGAIN: str = ". You hear of it again if it goes on after that"
+
 /// What its lead has still to hear of `h`, each piece with its own answer, or else what it did last. So what the person asked it since is not
 /// taken for its result.
+/// tui/report.blood reads the first row of each.
 priv fn results_of(h: vitals.core.Agent) -> str needs { vitals.core.Hub, std.sys.Fs } {
     let parts: Vec<str> = []
     let pieces = h.pieces()
     if pieces.is_empty() { pieces.push(vitals.core.Piece { at: h.last_seq, how: h.outcome() }) }
     for p in pieces {
-        let more = if h.answered && p.at == h.last_seq { ". You hear of it again if it goes on after that" } else { "" }
+        let more = if h.answered && p.at == h.last_seq { HEARS_AGAIN } else { "" }
         parts.push("## ${h.name} (${h.id}): ${p.how}$more\n${last_answer(h, p)}")
     }
     std.text.join(parts, "\n\n")

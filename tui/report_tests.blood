@@ -1,0 +1,45 @@
+namespace vitals.tui
+
+const TOLD: str = """
+Your helpers are done. Check their results, then continue or report to the person. Not done yet, and you are woken again for it: Later.
+
+## Unit (fast): tests (0123456789ab): finished, and the project's check passed. Its work is on branch vitals/x in /copy
+
+**All 12** pass.
+
+## What I did
+Read them.
+
+## Docs (ba9876543210): finished, and left a command running: make serve. You hear of it again if it goes on after that
+(no written answer)
+
+## Shop (aaaaaaaaaaaa): failed: The model did not answer
+Half of it
+"""
+
+test "a lead's chat has a row for each helper that is done, and their own words behind them" {
+    let s = Story.new("a1", 0)
+    let _ = s.fill([ev(1, "user", "Go"), vitals.core.Event { why: "helpers", ..ev(2, "user", TOLD) }])
+    let item = s.items.find({ i => i.why == "helpers" }) ?? Item { kind: .Say }
+    let rows = plain_lines(lines_of(item, "Its helpers", Look {}, 100))
+    assert rows == ["", "▸ Unit (fast): tests   finished, and the project's check passed   All 12 pass.", "▸ Docs   finished, and left a command running: make serve   (no written answer)", "▸ Shop   failed: The model did not answer   Half of it"]
+    for width in [20u64, 40, 60] { assert !plain_lines(lines_of(item, "Its helpers", Look {}, width)).any({ l => l.str_width() > width }) }
+    item.open = true
+    let all = std.text.join(plain_lines(lines_of(item, "Its helpers", Look {}, 100)), "\n")
+    for part in ["▾ Its helpers", "Unit (fast): tests: finished, and the project's check passed. Its work is on branch", "What I did", "Read them.", "Half of it"] { assert all.contains(part) }
+    for part in ["report to the person", "0123456789ab", "ba9876543210", "You hear of it again"] { assert !all.contains(part) && !item.text.contains(part) }
+}
+
+test "any other text from its helpers stays as it is" {
+    for text in ["", "Your helpers are done.", "## Docs: finished", "## (0123456789ab): x", "## é (0123456789a): x", "# Docs (0123456789ab): finished"] { assert reports_in(text).is_empty() }
+    let s = Story.new("a1", 0)
+    let _ = s.fill([vitals.core.Event { why: "helpers", ..ev(1, "user", "Something new") }, vitals.core.Event { why: "you", ..ev(2, "user", TOLD) }])
+    assert [i.about.is_empty() for i in s.items if i.kind is .Asked] == [true, true]
+}
+
+test "a report that waits for the turn to end says in one row who it is about" {
+    let app = writing_to("c")
+    app.reader.story.waiting = [Waiting { text: TOLD, from: "helpers" }]
+    let text = picture_of(mut app, 140, 40)
+    assert text.contains("Unit (fast): tests finished, and the project's check passed, Docs finished") && !text.contains("Your helpers are done")
+}

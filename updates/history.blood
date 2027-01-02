@@ -35,6 +35,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - Each of your limits has a small bar beside its number, such as `week  ▄▄▖▁▁ 52%`.
 - Ask for something new while an agent is busy, and it can give that to a helper instead of making you wait. It can also have a helper review its own work. It does not split one job by itself yet: write `/team` in front for that.
 - An agent hears of a quick helper at once, also while another one still works on something else, and of a helper that left a server running.
+- What helpers report stands in the chat of their lead as one row for each: its name, how it went and how its answer begins. Enter shows all of it. What was meant only for the agent is gone from there.
 - Vitals has a new website. The guide is now at https://r7rainz.github.io/vitals/guide/, and old links into it still arrive.
 - The guide shows the real app: short recordings with the keys to press, a few words beside each, and the details folded away until you need them.
 - A click on a notification brings you to the agent it is about: the window that shows its chat comes to the front, or else the one you used last. Before, every open window went to that chat and none came to the front.
