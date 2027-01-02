@@ -318,3 +318,6 @@ start one.
 - **A rule about folders with a dot was dropped because the tests refused it, and that was a hole.** The tests stood in such a folder themselves: `TempDir` names
   its folders `.vitals…`, and `TMPDIR` can lie below one as well. Where a dot counts, a test makes its project in `/tmp` under a plain name. When a safety rule
   and a test disagree, look at where the test stands before the rule goes.
+- **Old output never came back, and the window said that Vitals is not running.** It had asked for 2,000 events at once, and our own client gives up an answer
+  after 8 to 10 MB, with the same error as when nobody listens. What can be long is asked for in parts, half as much after each failure, and one piece that
+  never comes is passed over. Test it with a stand-in that drops every answer above a size.

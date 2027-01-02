@@ -95,3 +95,41 @@ test "before a step only its first words and the warning are strong, and how to 
     let pen = l.pen(.Careful, l.theme(.Truecolor))
     assert pen.foreground == l.pen(.Warn, l.theme(.Truecolor)).foreground && pen.bold && l.pen(.Careful, l.theme(.Mono)).bold
 }
+
+/// Agent `b` of `side_by_side` says it, and the window draws. The picture is right only when no kept row is older than that.
+priv fn then_shows(mut a: App, e: vitals.core.Event) -> str {
+    let _ = a.on_msg(frame("event", vitals.core.Event { agent: "b", ..e.clone() }.to_line()))
+    picture(mut a, 120, false)
+}
+
+test "a yes for a kind shows at once in rows that were drawn before, in the chat in use and in the one beside it" {
+    for in_use in [true, false] {
+        let app = side_by_side(120)
+        answer_loads(mut app)
+        if in_use { app.turn_to(app.column_of("b") ?? 9) }
+        assert app.reader.story.id == if in_use { "b" } else { "a" }
+        let _ = then_shows(mut app, ev(2, "user", "Test it"))
+        let _ = then_shows(mut app, step(3, "tool", "c1"))
+        app.look.work_open = true
+        app.reader.story.show_work(true)
+        for r in mut app.columns { r.story.show_work(true) }
+        let before = picture(mut app, 120, false)
+        assert before.contains("npm test") && !before.contains(BY_YES)
+        assert then_shows(mut app, vitals.core.Event { call: "c1", ..ev(4, "by_yes", "") }).contains(BY_YES)
+        // And the other way: a question that stands there, and the yes to all of its kind.
+        assert !then_shows(mut app, step(5, "tool", "c2")).contains("Run this command?")
+        assert then_shows(mut app, vitals.core.Event { seq: 6, ..asks_for(true) }).contains("Run this command?")
+        assert then_shows(mut app, vitals.core.Event { call: "6", detail: "{}", ..ev(7, "answer", "all") }).contains("You said yes to all of")
+    }
+}
+
+test "what a chat that is not open says about a yes comes with its history" {
+    let app = side_by_side(120)
+    let news = vitals.core.Event { agent: "c", call: "c1", ..ev(3, "by_yes", "") }.to_line()
+    assert !concerns(news, app.open_chats()) && app.on_msg(frame("event", news)) is .None
+    app.go("c")
+    app.start_reading()
+    assert concerns(news, app.open_chats())
+    has_said(mut app, [ev(1, "user", "Test it"), step(2, "tool", "c1"), vitals.core.Event { call: "c1", ..ev(3, "by_yes", "") }])
+    assert app.whole_chat().contains(BY_YES)
+}

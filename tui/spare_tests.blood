@@ -112,3 +112,93 @@ test "an answer that cannot be read loses no text" {
     app.fit(90, 24, app.now + FILL_AGAIN_MS)
     assert app.calls.len() == 1
 }
+
+test "a step that went on by a yes for its kind still says so when its texts come back" {
+    let events: Vec<vitals.core.Event> = []
+    for e in long_ago(5) {
+        events.push(vitals.core.Event { seq: events.len() + 1, ..e.clone() })
+        if e.kind == "tool" { events.push(vitals.core.Event { call: e.call.clone(), tool: e.tool.clone(), ..ev(events.len() + 1, "by_yes", "") }) }
+    }
+    let app = reads(events)
+    assert app.reader.story.items.any({ i => i.spared && i.by_yes })
+    app.reader.story.toggle(app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0)
+    app.fit(90, 24, 10_000)
+    gives(mut app, events, 2000)
+    let steps = [i.clone() for i in app.reader.story.items if i.kind is .Step]
+    assert steps.len() == 5
+    for n in 0..5 { assert steps[n].by_yes && !steps[n].spared && steps[n].output.ends_with("needle $n") }
+}
+
+/// Gives what is asked for while `app` draws, second after second, but no answer of more than `bytes`. Returns how many calls it took.
+priv fn gives_small(mut a: App, events: Vec<vitals.core.Event>, bytes: u64) -> u64 {
+    let n: u64 = 0
+    while n < 200 {
+        a.fit(90, 24, a.now + FILL_AGAIN_MS)
+        // It asks for other things too as time goes on.
+        let call = a.calls.find({ c => c is .Part { .. } }) ?? return n
+        a.calls.clear()
+        let .Part { before, limit, .. } = call else { return n }
+        n += 1
+        let those = [e.clone() for e in events if e.seq < before && e.seq + limit >= before]
+        let text = std.json.encode(those)
+        let _ = a.on_msg(if limit > LOAD || text.len() > bytes { Msg.Unheard { call, why: "Vitals is not running on port 1" } } else { Msg.Answer { call, text } })
+    }
+    n
+}
+
+test "texts come back in parts that are small enough, and one event that is too large alone stops nothing" {
+    for seeks in [false, true] {
+        let events = long_ago(200)
+        // A long answer above the turn that is open, and one after it.
+        events.push(ev(events.len() + 1, "say", "giant ".repeat(20_000)))
+        for n in 0..WHOLE { events.push(ev(events.len() + 1, "say", "More $n")) }
+        let app = reads(events)
+        let fresh = Story.new("a", 0)
+        let _ = fresh.fill(events)
+        if seeks {
+            app.start_typing()
+            press(mut app, "needle 0")
+            key(mut app, terminal.KEY_ENTER)
+        } else { app.reader.story.toggle(app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0) }
+        let took = gives_small(mut app, events, 30_000)
+        assert took > 5 && took < 60 && app.reader.filling is .None && !app.note_is_bad && app.reader.hit is .Some(_) == seeks
+        assert texts(app) == ["${i.input}|${i.diff}|${i.output}" for i in fresh.items if i.kind is .Step]
+    }
+}
+
+test "texts go again when the turn is closed and when the search ends" {
+    let events = long_ago(5)
+    let app = reads(events)
+    let pulse = app.reader.story.items.find_index({ i => i.kind is .Pulse }) ?? 0
+    let gone = texts(app)
+    for seeks in [false, true] {
+        if seeks {
+            app.start_typing()
+            press(mut app, "needle 0")
+            key(mut app, terminal.KEY_ENTER)
+        } else { app.reader.story.toggle(pulse) }
+        let _ = gives_small(mut app, events, 1_000_000)
+        assert texts(app) != gone && app.reader.story.items[pulse].open
+        if seeks { key(mut app, terminal.KEY_ESCAPE) }
+        app.reader.story.toggle(pulse)
+        app.fit(90, 24, app.now + 1)
+        assert texts(app) == gone
+        assert !app.calls.any({ c => c is .Part { .. } }) && is_right(mut app, 90, 24)
+    }
+}
+
+test "a search that was ended before the texts came says nothing any more" {
+    let events = long_ago(5)
+    for answered in [true, false] {
+        let app = reads(events)
+        app.start_typing()
+        press(mut app, "nowhere to be found")
+        key(mut app, terminal.KEY_ENTER)
+        key(mut app, terminal.KEY_ESCAPE)
+        assert app.reader.search.is_empty() && app.calls.len() == 1
+        let call = app.calls.pop() ?? Call.Settings
+        let _ = app.on_msg(if answered { Msg.Answer { call, text: std.json.encode(events) } } else { Msg.Refused { call, why: "No" } })
+        app.fit(90, 24, app.now + 1)
+        assert !app.note.contains("Not found") && app.reader.filling is .None && app.calls.is_empty()
+    }
+}

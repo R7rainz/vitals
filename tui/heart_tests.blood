@@ -137,3 +137,34 @@ test "under a window, beside a list and for a helper the heart beats with whole 
         assert app.on_msg(.Beat) is .Redraw && app.codes.is_empty()
     }
 }
+
+test "a window that is too small has no heart" {
+    for (width, height) in [(38u64, 30u64), (100, 9)] {
+        let app = thinking(100)
+        let _ = grid_of(mut app)
+        app.fit(width, height, 9_110)
+        app.note_heart()
+        app.now += app.frame_ms() + 72
+        app.drawn_at = 0
+        assert app.heart is .None && !app.is_moving()
+        let _ = app.on_msg(.Beat)
+        assert app.codes.is_empty()
+    }
+}
+
+test "a heart that stood elsewhere is put back where it was" {
+    let app = thinking(120)
+    let first = grid_of(mut app)
+    let screen = first.clone()
+    for _ in 0..4 {
+        app.now += app.frame_ms()
+        app.beat = 0
+        app.drawn_at = 0
+        let _ = app.on_msg(.Beat)
+        screen = shown_after(app.codes, screen)
+    }
+    assert !same_screen(screen, first)
+    app.list_open = true
+    app.fit(120, 30, app.now)
+    assert same_screen(shown_after(app.put_back(), screen), first)
+}

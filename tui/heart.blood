@@ -3,19 +3,19 @@
 /// right to the drawing package would stay wrong, see `App.put_back`. Every other heart, in a list or under another window, beats with pictures.
 namespace vitals.tui
 
-/// The row of the turn that goes on, as the last picture showed it. `row` counts from the top of the screen. `moved` when its heart went on since.
-pub struct HeartRow { row: u64, line: Line, moved: bool = false }
+/// The row of the turn that goes on, as the last picture showed it. `row` and the cell `left` count from the corner of the screen. `moved` when its heart went on since.
+pub struct HeartRow { row: u64, left: u64, line: Line, moved: bool = false }
 
 /// Where the heart of the open chat beats, if it is the only one and nothing lies over it. Without all colours a resting line looks like a part of a
 /// beating one, and the package could take one for the other.
 priv fn App.heart_row(a: App) -> Option<HeartRow> {
     let p = a.reader.story.pulse?
-    if a.look.plain || !a.settings.motion || a.lost_at > 0 || !a.shows_chat() || a.shows_list() || a.has_team() || !a.is_bare() || a.card is .Some(_) || a.selected is .Some(_) || a.top_phase() is .Some(_) || !a.moves_in(a.reader, a.focus) { return .None }
+    if a.too_small || a.look.plain || !a.settings.motion || a.lost_at > 0 || !a.shows_chat() || a.shows_list() || a.has_team() || !a.is_bare() || a.card is .Some(_) || a.selected is .Some(_) || a.top_phase() is .Some(_) || !a.moves_in(a.reader, a.focus) { return .None }
     let lines = a.lines_in(a.reader, p, a.room_in(a.focus))
     let n = lines.find_index({ l => l.pieces.any({ x => x.ink is .Beat { .. } }) })?
     let y = a.reader.heights.top(p) + n.to_i64() - a.reader.heights.visible_range(a.reader.page, 0).offset_y
     if y < 0 || y >= a.reader.page { return .None }
-    .Some(HeartRow { row: a.talk_top() + y.to_u64(), line: lines[n].clone() })
+    .Some(HeartRow { row: a.talk_top() + y.to_u64(), left: a.story_left() + a.margin_in(a.focus) + lines[n].indent, line: lines[n].clone() })
 }
 
 /// Right after a picture: remembers how it shows the heart.
@@ -25,16 +25,16 @@ fn App.note_heart(mut a: App) { a.heart = a.heart_row() }
 fn App.beat_alone(mut a: App) -> bool {
     let .Some(was) = a.heart else { return false }
     let .Some(now) = a.heart_row() else { return false }
-    if was.row != now.row || !is_same_but_heart(was.line, now.line) { return false }
+    if was.row != now.row || was.left != now.left || !is_same_but_heart(was.line, now.line) { return false }
     a.codes = a.heart_codes(now)
-    a.heart = .Some(HeartRow { row: was.row, line: was.line.clone(), moved: true })
+    a.heart = .Some(HeartRow { moved: true, ..was.clone() })
     true
 }
 
 /// Before a picture in which that heart beats no more, or elsewhere: the codes that show its cells as the last picture did.
 fn App.put_back(mut a: App) -> str {
     let .Some(was) = a.heart else { return "" }
-    if !was.moved || a.heart_row() is .Some(now) && now.row == was.row { return "" }
+    if !was.moved || a.heart_row() is .Some(now) && now.row == was.row && now.left == was.left { return "" }
     a.heart_codes(was)
 }
 
@@ -52,7 +52,7 @@ priv fn is_same_but_heart(x: Line, y: Line) -> bool {
 /// The cells of the heart at their place. The cursor and its colours are as before afterwards.
 priv fn App.heart_codes(a: App, h: HeartRow) -> str {
     let out = "\u{1b}7"
-    let at = a.story_left() + a.margin_in(a.focus) + h.line.indent
+    let at = h.left
     let placed = false
     for p in h.line.pieces {
         if p.ink is .Beat { n } {
