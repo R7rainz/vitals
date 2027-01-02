@@ -78,15 +78,15 @@ test "a yes to files covers nothing for a chat that itself stands among settings
     provide { std.sys.Host } {
         let home = open_folder()?
         defer std.sys.Fs.remove_tree(home) ?? ()
-        for dir in ["work/src", "user/.ssh", "user/.config/fish", "user/.claude", "claude-of-mine/agents", ".vitals/worktrees/a1/src", ".vitals/worktrees/a1/.github", ".vitals/agents/a1", "data/worktrees/a1", "data/agents/a1"] { std.sys.Fs.make_dir_all("$home/$dir")? }
+        for dir in ["work/src", "work/Library", "user/Library/LaunchAgents", "user/.ssh", "user/.config/fish", "user/.claude", "claude-of-mine/agents", ".vitals/worktrees/a1/src", ".vitals/worktrees/a1/.github", ".vitals/agents/a1", "data/worktrees/a1", "data/agents/a1"] { std.sys.Fs.make_dir_all("$home/$dir")? }
         std.sys.Fs.symlink("$home/user/.ssh", "$home/work/keys")?
         provide { vitals.core.Hub.Live("$home/.vitals", []) } {
-            let own: Vec<vitals.accounts.Account> = [vitals.accounts.Account { id: "mine", kind: "claude", config_dir: "$home/claude-of-mine" }]
+            let own: Vec<vitals.accounts.Account> = [vitals.accounts.Account { id: "mine", kind: "claude", config_dir: "$home/claude-of-mine" }, vitals.accounts.Account { id: "gone", kind: "claude", config_dir: "$home/gone" }]
             put("$home/.vitals/accounts.json", std.json.encode(own))?
             assert (vitals.accounts.load("$home/.vitals")?).any({ a => a.config_dir == "$home/claude-of-mine" })
             for (dir, can) in [
                 ("work", true), ("work/src", true), (".vitals/worktrees/a1", true), (".vitals/worktrees/a1/src", true)
-                ("user/.ssh", false), ("work/keys", false), ("user/.config/fish", false), ("user/.claude", false), ("claude-of-mine", false), ("claude-of-mine/agents", false)
+                ("user/.ssh", false), ("user/Library", false), ("user/Library/LaunchAgents", false), ("work/Library", true), ("work/keys", false), ("user/.config/fish", false), ("user/.claude", false), ("claude-of-mine", false), ("claude-of-mine/agents", false)
                 (".vitals/worktrees/a1/.github", false), (".vitals/worktrees", false), (".vitals/agents/a1", false)
             ] { assert "$dir ${covers(home, dir)}" == "$dir $can" }
         }

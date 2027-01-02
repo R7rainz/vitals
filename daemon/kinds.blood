@@ -49,7 +49,7 @@ priv fn is_own_file(file: str, dir: str, root: str, user: str) -> bool needs { v
     if vitals.core.in_sight(file) != file || file.starts_with("~") || file != file.trim() { return false }
     // There lie the settings of their whole computer, and the records of Vitals.
     for own in [user.clone(), vitals.core.Hub.home()] { if holds(root, own) { return false } }
-    if is_hidden_place(root, vitals.core.Hub.home()) { return false }
+    if is_hidden_place(root, vitals.core.Hub.home(), user) { return false }
     let (at, rest) = (plain_path(file, dir), "")
     // Up to what is there already. What comes below that is new, so there is no link in it.
     loop {
@@ -77,11 +77,14 @@ const INSTRUCTIONS: Vec<str> = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]
 
 /// Whether the project `root` itself stands where files do what those with a dot do, such as `.ssh` or `.config/fish`. `home` is that of Vitals:
 /// of it only our own copies of projects count as a place to work in.
-priv fn is_hidden_place(root: str, home: str) -> bool needs { std.sys.Fs } {
-    // An account can have its Claude Code folder under any name.
-    for a in vitals.accounts.load(home) ?? [] {
-        if a.config_dir.is_empty() { continue }
-        let own = std.sys.Fs.resolve(a.config_dir) ?? continue
+priv fn is_hidden_place(root: str, home: str, user: str) -> bool needs { std.sys.Fs } {
+    // A Mac starts programs from there by itself, and an account can have its Claude Code folder under any name.
+    let closed: Vec<str> = ["$user/Library"]
+    for a in vitals.accounts.load(home) ?? [] { if !a.config_dir.is_empty() { closed.push(a.config_dir.clone()) } }
+    for path in closed {
+        // Linux has no such folder, and one that is not there holds nothing. `resolve` and `holds` would not say so.
+        if !(std.sys.Fs.exists(path) ?? true) { continue }
+        let own = std.sys.Fs.resolve(path) ?? return true
         if holds(root, own) || holds(own, root) { return true }
     }
     let store = std.sys.Fs.resolve(home) ?? home.clone()
