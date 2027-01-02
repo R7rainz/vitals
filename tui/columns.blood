@@ -267,10 +267,6 @@ pub fn App.last_event(a: App) -> u64 { if a.find(a.reader.story.id) is .Some(i) 
 
 /// Adds a live event to the timeline that shows its agent. Returns whether it shows.
 fn App.follow(mut a: App, data: str) -> bool {
-    // Every agent's events pass here. Only those of open ones are worth reading, and what the others are at, which the lists show.
-    let known = a.reader.is_open() && data.contains("\"${a.reader.story.id}\"")
-    for r in a.columns { if r.is_open() && data.contains("\"${r.story.id}\"") { known = true } }
-    if !known && !data.contains("\"phase\"") { return false }
     let e = std.json.decode<vitals.core.Event>(data) ?? return false
     // Saved ones come again with the whole record. One without `heard` is of an older Vitals that goes on beside this window. It sends no signs of
     // life, so nothing here may start to wait for them.
@@ -282,6 +278,8 @@ fn App.follow(mut a: App, data: str) -> bool {
     let taken = a.reader.story.take(e)
     if taken is .Added && a.reader.is_heavy() { a.reader = Reader.open(e.agent, a.reader.story.last) }
     if taken is .Missing || !a.reader.story.loaded { a.load() }
+    a.turn_to(back)
+    taken is .Added
 }
 
 /// The timeline in column `i`, to look at. An `if` at the place of the call would copy all of it.
@@ -292,8 +290,6 @@ fn App.open_chats(a: App) -> Vec<str> {
     let out: Vec<str> = if a.reader.is_open() { [a.reader.story.id.clone()] } else { [] }
     for r in a.columns { if r.is_open() { out.push(r.story.id.clone()) } }
     out
-    a.turn_to(back)
-    taken is .Added
 }
 
 /// Events that were asked for have come.
