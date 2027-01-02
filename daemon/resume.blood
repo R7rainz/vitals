@@ -283,6 +283,8 @@ priv struct Mail {
     due: Vec<(str, str, str)>
     /// Given to the newest turn, or to two whose prompts came at once, while no engine has shown a sign of life yet.
     given: Vec<(str, str, str)>
+    /// Reports on record whose turn has not begun, because a message in the line went first.
+    behind: Vec<(str, str, str)> = []
     /// Everything the newest turn was told, with its own request, until its engine has done or said something.
     told: Vec<(str, str, str)> = []
     /// The requests that the newest turn is about: its own, and those before it whose work was not done.
@@ -346,6 +348,11 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
             }
             _ => {}
         }
+        // That turn is over, and theirs comes next. Unless the line was cleared: then they go with the next prompt.
+        if pauses || ends || (e.kind == "done" && !ends_short(e)) {
+            let over = std.mem.take(mut m.behind)
+            if pauses || asks || (e.kind == "stopped" && e.why != vitals.core.NEXT) { m.left.append_move(over) } else { m.given.append_move(over) }
+        }
         match e.kind {
             "need" => asks = !pauses
             // From here on the line takes messages again, as in any turn.
@@ -392,6 +399,8 @@ priv fn sort_mail(events: Vec<vitals.core.Event>) -> Mail {
                     m.told.push(own)
                 }
                 room = false
+                // It comes from the line, so it begins now.
+                if !e.call.is_empty() { m.behind.append_move(std.mem.take(mut m.given)) }
                 // What is still in it belongs to a prompt just before this one, whose turn has not begun.
                 m.given.append_move(std.mem.take(mut m.left))
                 // The person may stop this turn before it begins, but not what the helpers did. That is reported only once.
