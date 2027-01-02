@@ -38,12 +38,14 @@ pub fn report_helpers(id: str) needs { Queue, vitals.core.Hub, Notices, http.Sse
 
 /// After a start, before anybody is told anything: a crash can come right between the report and the note that it was told. Then the lead has it on
 /// record, later than all that the helper did and word for word. In any doubt it comes again, which is better than never.
-pub fn note_told() needs { vitals.core.Hub, std.sys.Fs } {
+pub fn note_told() needs { vitals.core.Hub, std.sys.Fs, std.sys.Clock } {
+    let now = vitals.core.now_ms()
     for h in vitals.core.Hub.all() {
         if h.parent.is_empty() || !h.owes() { continue }
         let (due, there) = (results_of(h), false)
         let _ = try vitals.core.walk_back(vitals.core.Hub.home(), h.parent, { e =>
-            if e.ts <= h.updated { return false }
+            // Written before the clock was set back, so nobody knows what came first.
+            if e.ts <= h.updated || e.ts > now { return false }
             there = e.kind is "user" | "message" && e.why == "helpers" && e.text.contains(due)
             !there
         })

@@ -89,6 +89,7 @@ Long conversations made short, your MCP servers, and your files and commands rig
 - A second window opened right after you sent the first message shows that chat, and no longer an empty one with the first letter of it.
 - Agents find the programs that your login shell finds, wherever you start Vitals from. Before, some could be missing, such as those of Go or Rust. In zsh and bash that is what `.zprofile`, `.zshenv` or `.bash_profile` add to `PATH`. What only `.zshrc` or `.bashrc` adds is there when you start Vitals in a terminal.
 - A message that waited for the next turn is kept when Vitals is killed or the computer goes down right as the turn before it ends. The chat offers to go on with it. Before, it stood there as waiting and was never read.
+- What you wrote for a turn that ended before the agent read it now comes along until an agent has really begun to answer, also when several turns in a row fail or no account has room. Before, it could get lost when a helper reported in between.
 - An agent changes no settings, automations or reminders in your name in a turn that also has what another agent wrote to it before, such as after a stop. It noticed that only of messages that came during the turn.
 
 ## 0.1.1 (2026-12-31)

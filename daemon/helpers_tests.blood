@@ -30,6 +30,17 @@ test "a crash right after a report tells it no second time, and a later result w
         }
         // It is noted for good.
         assert [a.id.clone() for a in vitals.core.load_agents(tmp.path(), mut bad)? if a.owes()] == ["two"]
+        // The same, but the clock was set back since: an hour ahead of now, the record proves nothing.
+        let ahead = vitals.core.now_ms() + 3_600_000
+        let log = "${tmp.path()}/agents/lead/events.jsonl"
+        let last = vitals.core.read_events(tmp.path(), "lead", 0, 0, 200)?
+        std.sys.write_text(log, std.text.join(["${std.json.encode(vitals.core.Event { ts: ahead, ..e.clone() })}\n" for e in last], ""))?
+        let owing = vitals.core.load_agents(tmp.path(), mut bad)?
+        for a in mut owing { if a.id == "one" { a.reported = 0 } }
+        provide { vitals.core.Hub.Live(tmp.path(), owing) } {
+            note_told()
+            assert vitals.core.Hub.find("one") is .Some(a) && a.owes()
+        }
     }
 }
 

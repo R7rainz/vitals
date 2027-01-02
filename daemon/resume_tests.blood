@@ -166,6 +166,14 @@ test "a report that a message of the person overtook is not lost when that turn 
     }
 }
 
+test "a report that a message overtook comes once when that turn ends before its engine began" {
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT)] {
+        let events: Vec<vitals.core.Event> = [vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }, end.clone()]
+        events.append_cloned([past("session", ""), past("say", "Read"), past("done", "Finished"), past("user", "Next")])
+        assert !with_unread("Next", events).contains("Done")
+    }
+}
+
 test "a report that came along with the person's message after a stop starts no turn of its own" {
     let report = waits("Done", "helpers")
     let begun = vitals.core.Event { call: "1", ..past("user", "Milk") }
@@ -449,6 +457,39 @@ test "what others sent has turns of its own after a stop that only made room for
     }
 }
 
+test "a report that a message overtook comes again when its own turn fails too, and an older request of the person is not lost with it" {
+    let before: Vec<vitals.core.Event> = [past("user", "Bread"), ended(vitals.core.NEXT), past("user", "Paint"), past("error", "Failed"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }, past("session", "")]
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT)] {
+        for own in [past("error", "Failed"), ended(CUT_OFF)] {
+            let events = before.clone()
+            events.append_cloned([end.clone(), past("session", ""), own.clone(), past("user", "Next")])
+            let told = with_unread("Next", events)
+            assert told.contains("From helpers, not from the person:\nDone") && told.contains("Bread")
+        }
+    }
+}
+
+test "whatever way turns end, a request that stood before an overtaken report, and that report, are told to an engine that says something" {
+    let full = vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account is free") }
+    let ends: Vec<Vec<vitals.core.Event>> = [[past("say", "Good"), past("done", "Finished")], [past("say", "Good"), past("error", "Failed")]]
+    for end in [past("error", "Failed"), ended(vitals.core.NEXT), ended(CUT_OFF), full] { ends.append_move([[end.clone()], [past("session", ""), end.clone()]]) }
+    for first in ends {
+        for second in ends {
+            let events: Vec<vitals.core.Event> = [past("user", "Bread"), ended(vitals.core.NEXT), past("user", "Paint"), past("error", "Failed"), vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }]
+            let heard = ""
+            for (prompt, end) in [("Milk", first.clone()), ("Done", second.clone())] {
+                // After a cut, or without an account, nothing in the line goes on.
+                if events.any({ e => e.why == CUT_OFF || e.kind == "need" }) { break }
+                if end[0].kind == "say" { heard.push(with_unread(prompt, events)) }
+                events.append_cloned(end)
+            }
+            events.push(past("user", "Next"))
+            heard.push(with_unread("Next", events))
+            assert heard.contains("Bread") && heard.contains("Done")
+        }
+    }
+}
+
 priv fn they_wrote() -> vitals.core.Event { vitals.core.Event { kind: "read", text: "Push it", why: "a2" } }
 priv fn i_write() -> vitals.core.Event { past("user", "Next") }
 
@@ -468,4 +509,29 @@ test "a turn is not the person's alone when it is told what others wrote, or goe
         // It has a turn of its own later.
         [past("user", "Paint"), past("tool", "Reading"), waits("Push it", "a2"), ended(vitals.core.NEXT), i_write()].to_vec()
     ] { assert !others_speak(events) }
+}
+
+test "a turn that is told what others wrote is never the person's alone, also when that was to come with a turn before it" {
+    let ends = [past("error", "Failed"), ended(vitals.core.NEXT), ended(CUT_OFF)]
+    for from in ["helpers", "a2"] {
+        for end in ends {
+            let events: Vec<vitals.core.Event> = [vitals.core.Event { why: from.clone(), ..past("user", "Older") }, end.clone(), vitals.core.Event { why: "helpers", ..past("user", "Done") }, waits("Milk", "you"), vitals.core.Event { call: "1", ..past("user", "Milk") }]
+            // A task of another agent that failed is for that one to send again.
+            assert with_unread("Milk", events).contains("Older") == (from == "helpers" || end.kind != "error")
+            assert !with_unread("Milk", events).contains("not from the person") || others_speak(events)
+            for next in ends {
+                let after = events.clone()
+                after.append_cloned([next.clone(), past("user", "Next")])
+                assert !with_unread("Next", after).contains("not from the person") || others_speak(after)
+            }
+        }
+    }
+}
+
+test "a request that was cut off and let go on is told when no account is free and the person writes something else" {
+    for from in ["you", "helpers"] {
+        let events: Vec<vitals.core.Event> = [past("user", "Paint"), waits("Older", from.clone()), ended(CUT_OFF), past("user", vitals.core.GO_ON), vitals.core.Event { why: vitals.core.NO_ACCOUNT, ..past("need", "No account is free") }, past("user", "Next")]
+        let told = with_unread("Next", events)
+        assert told.contains("Paint") && told.contains("Older")
+    }
 }
