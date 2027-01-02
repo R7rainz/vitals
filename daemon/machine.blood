@@ -7,6 +7,8 @@ const LOOK_MS: u64 = 5_000
 const BATTERY_MS: u64 = 60_000
 /// And between two looks at the memory alone.
 const MEMORY_MS: u64 = 10_000
+/// After this, whoever takes one has failed.
+const TAKING_MS: u64 = 5_000
 
 /// Of the whole computer: `cpu` is a share of all cores together, `memory` in bytes.
 @derive(std.Json, Copy, std.Eq, std.Show)
@@ -50,6 +52,11 @@ pub shareable service Monitor {
     /// Waits until somebody wants a look. `.None` once Vitals is closing.
     fn wanted() -> Option<Look>;
     fn seen(m: Machine);
+    /// The processes of the computer, so that one look is enough for all runners that are due. Only one that began at `due` or later: an older one
+    /// may miss a command whose parent ends before the next look, and then nobody can ever stop it. Who hears `Take` takes it and calls `listed`.
+    fn processes(due: u64, now: u64) -> Table;
+    /// `at` is when the look began.
+    fn listed(at: u64, rows: Vec<vitals.core.Row>);
     fn close();
 }
 
@@ -57,7 +64,9 @@ pub shareable service Monitor {
 @derive(Copy, std.Eq)
 pub enum Look { All, Memory }
 
-priv struct Seen { asked: u64, machine: Option<Machine>, memory_asked: u64 = 0 }
+pub enum Table { Here { at: u64, rows: Vec<vitals.core.Row> }, Comes, Take }
+
+priv struct Seen { asked: u64, machine: Option<Machine>, memory_asked: u64 = 0, taking: u64 = 0, listed: u64 = 0, rows: Vec<vitals.core.Row> = [] }
 
 pub layer Monitor.Live: Monitor {
     let state: std.sync.Shared<std.sync.Mutex<Seen>> = nothing_seen()
@@ -83,6 +92,21 @@ pub layer Monitor.Live: Monitor {
     }
     fn wanted() -> Option<Look> { (try line.recv()).ok() }
     fn seen(m: Machine) { std.sync.Shared.with_mutex(state, { mut s => s.machine = .Some(m.clone()) }) }
+    fn processes(due: u64, now: u64) -> Table {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            if s.listed >= due && s.listed <= now { return .Here { at: s.listed, rows: s.rows.clone() } }
+            if s.taking >= due && !vitals.core.has_passed(s.taking, now, TAKING_MS) { return .Comes }
+            s.taking = now
+            .Take
+        })
+    }
+    fn listed(at: u64, rows: Vec<vitals.core.Row>) {
+        std.sync.Shared.with_mutex(state, { mut s =>
+            s.taking = 0
+            s.listed = at
+            s.rows = rows.clone()
+        })
+    }
     fn close() { std.sync.Channel.close(line) }
 }
 
