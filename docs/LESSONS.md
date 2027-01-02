@@ -36,6 +36,10 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
   columns took 14 seconds a key, and a line of 1 MB more than 20. Do such work once before the loop, or go on from where the last
   search ended, and test with a text a thousand times longer than usual.
 
+- **`let s = if here { a.columns[0].story } else { a.reader.story }` copies the whole chat.** `let s = a.reader.story` only looks at it, but an `if` or a `match`
+  that hands out a place makes an owner. One such line ran three times for every picture and was a third of what a window with a long chat spent. Write
+  `let s: view T = ...`, or call a small `fn` in each branch.
+
 ## Claude Code as an engine
 
 - **A default start loads every plugin and connector.** Always pass `--strict-mcp-config`,

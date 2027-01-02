@@ -45,12 +45,21 @@ fn App.team_width(a: App) -> u64 { if a.has_team() && a.team.beside { (a.width -
 /// Helpers for what the person last wanted from agent `lead`, the oldest first, and those of before that still work.
 fn App.team_of(a: App, lead: u64) -> Vec<u64> {
     let l = a.agents[lead]
-    let from = l.turn_started
-    let s = if a.has_team() && a.focus > 0 { a.columns[0].story } else { a.reader.story }
-    if s.id == l.id { for i in s.items { if i.kind is .Asked && i.why != "helpers" { from = i.ts } } }
+    // Never `let s = if .. { a.reader.story }`: that copies the whole chat, and this runs several times for a picture.
+    let from = if a.has_team() && a.focus > 0 { a.columns[0].story.asked_last(l) } else { a.reader.story.asked_last(l) }
     let out = [i for i in 0..a.agents.len() if a.agents[i].parent == l.id && (is_open(a.agents[i]) || a.agents[i].created >= from)]
     out.sort_by({ (x: u64, y: u64) -> std.Ordering => a.agents[x].created.cmp(a.agents[y].created) })
     out
+}
+
+/// When the person last wanted something from `lead`, by this timeline when it is the one of `lead`, else by its record.
+priv fn Story.asked_last(s: Story, lead: vitals.core.Agent) -> u64 {
+    if s.id != lead.id { return lead.turn_started }
+    loop (i: u64 = s.items.len()) {
+        if i == 0 { break lead.turn_started }
+        if s.items[i - 1].kind is .Asked && s.items[i - 1].why != "helpers" { break s.items[i - 1].ts }
+        continue(i - 1)
+    }
 }
 
 /// Whether it still has something going on.
