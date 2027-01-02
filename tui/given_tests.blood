@@ -73,3 +73,25 @@ test "a text that is too long keeps both of its ends" {
     assert [both_ends("abcdefghij", w) for w in [10u64, 9, 6, 3, 2, 1, 0]] == ["abcdefghij", "abcd…ghij", "abc…ij", "a…j", "a…", "…", ""]
     for w in 1u64..12 { assert both_ends("漢字と仮名のabc漢字", w).str_width() <= w }
 }
+
+test "before a step only its first words and the warning are strong, and how to answer is quiet" {
+    let text = "Run this command?\n\nCommand: npm test\nFor: Careful: nothing\n\nAnswer yes to let it, or say what to do instead.\nAnswer all to let it run this very command again without a question. That holds in this chat.\nCareful: you already let it change files without a question. With both, it can change what this command does."
+    for width in [30u64, 60, 200] {
+        let s = Story.new("a1", 0)
+        let _ = s.fill([vitals.core.Event { why: vitals.core.STEP, detail: "{\"tool\":\"Bash\",\"input\":\"{}\"}", ..ev(1, "need", text) }])
+        let part: u64 = 0
+        let seen: Vec<(u64, Ink)> = []
+        for l in lines_of(s.items[0], "", Look {}, width) {
+            let row = join_text(l.pieces)
+            if row.is_empty() { part += 1; continue }
+            if row.starts_with("Careful") && l.glue is .None { part = 9 }
+            for p in l.pieces { if !seen.contains((part, p.ink)) { seen.push((part, p.ink)) } }
+        }
+        let first = seen[0].0
+        assert seen == [(first, Ink.Ask), (first + 1, .Text), (first + 2, .Soft), (9, .Careful)]
+    }
+    // It is in the warning colour of the theme, and bold, which is all that is left without colours.
+    let l = Look {}
+    let pen = l.pen(.Careful, l.theme(.Truecolor))
+    assert pen.foreground == l.pen(.Warn, l.theme(.Truecolor)).foreground && pen.bold && l.pen(.Careful, l.theme(.Mono)).bold
+}
