@@ -112,8 +112,49 @@ test "the files outside a project that can change what it ignores are known" {
     assert lists_by("/p", "/u/.config/git/config\n/u/.gitconfig", said) == [
         "/u/.config/git/config", "/u/.gitconfig", "/u/.config/git/ignore", "/u/.gitconfig", "/u/.ignored", "/u/.gitconfig", "/u/work/git", "/p/.git/config", "/p/.git/../more", "/p/.git/config", "/p/list"
     ]
-    // An older Git that does not name them: nobody can be sure then.
-    assert lists_by("/p", "", said).is_empty()
+    // An older Git names none, and with `GIT_CONFIG_GLOBAL` it is only that one: nobody can be sure then.
+    assert lists_by("/p", "", said).is_empty() && lists_by("/p", "/u/dotfiles/git/config", said).is_empty()
+}
+
+test "what Git ignores by lists and settings outside the project is asked anew when those may have changed" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.with_prefix("vitals")?
+        defer std.test.TempDir.close_quiet(move tmp)
+        // The variables that Vitals starts with, the ones after a restart, and what changes after a turn or two.
+        let cases = [
+            ("GIT_CONFIG_GLOBAL=$$PWD/own", "GIT_CONFIG_GLOBAL=$$PWD/own", "rm u/.config/git/ignore")
+            ("OTHER=", "XDG_CONFIG_HOME=$$PWD/x", "rm x/git/ignore")
+            ("GIT_CONFIG_SYSTEM=$$PWD/all", "GIT_CONFIG_SYSTEM=$$PWD/all", "printf '[core]\n\texcludesFile = /nowhere\n' > all")
+        ]
+        let agents: Vec<vitals.core.Agent> = []
+        for i in 0..cases.len() {
+            let at = "${tmp.path()}/$i"
+            std.sys.Fs.make_dir_all(at)?
+            agents.push(saves_agent(at)?)
+            let _ = saves_sh(at, """
+                mkdir -p u/.config/git x/git; echo '*.plan' | tee u/.config/git/ignore > x/git/ignore; touch own; echo mine > p/my.plan
+                printf '#!/bin/sh\n. "%s/vars"\nexec "%s/git" "$$@"\n' "$$PWD" "$$(git --exec-path)" > with; chmod +x with; printf %s "$$PWD/with" > home/git-program
+                """)?
+        }
+        grow_old()
+        for i in 0..cases.len() {
+            let (at, a, (first, later, change)) = ("${tmp.path()}/$i", agents[i].clone(), cases[i].clone())
+            let home = "$at/home"
+            let _ = saves_sh(at, "echo \"export HOME=$$PWD/u $first\" > vars")?
+            let _ = said(try save_files(home, a, true))
+            let _ = saves_sh(at, "echo \"export HOME=$$PWD/u $later\" > vars")?
+            provide { vitals.core.Hub.Live(home, [a.clone()]), Notices.Live, http.SseHub.Memory(http.SseHubConfig {}) } { mark_cut_off() }
+            let _ = said(try save_files(home, a, true))
+            let _ = saves_sh(at, change)?
+            let before = said(try save_files(home, a, true))
+            let _ = saves_sh(a.dir, "echo spoilt > my.plan")?
+            let after = said(try save_files(home, a, false))
+            if said(try changed_files(home, a, before, after)) != "M\tmy.plan" {
+                std.sys.Stdio.eprintln("not seen: $change")
+                assert false
+            }
+        }
+    }
 }
 
 test "a store of an older Vitals, a save that was cut off and damaged save points go on" {

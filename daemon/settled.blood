@@ -264,17 +264,23 @@ priv fn place_by(program: str, dir: str, top: str) -> Place needs { std.sys.Fs, 
         in_project(program, dir, ["rev-parse", "--show-toplevel"])
         in_project(program, dir, ["var", "GIT_CONFIG_GLOBAL"])
         in_project(program, dir, ["config", "-z", "--show-origin", "--path", "--get-regexp", "^(core\\.excludesfile|include\\.path|includeif\\..*\\.path)$$"])
+        in_project(program, dir, ["var", "GIT_CONFIG_SYSTEM"])
     ])
     let root = top_by(top, dir, next_of(mut told)?.trim())?
-    Place { root: root.clone(), lists: lists_by(root, next_of(mut told) ?? "", next_of(mut told) ?? "") }
+    let lists = lists_by(root, next_of(mut told) ?? "", next_of(mut told) ?? "")
+    // The settings for everybody on this computer. Git names none when it is told to leave them out.
+    let all = (next_of(mut told) ?? "").trim()
+    if !lists.is_empty() && !all.is_empty() { lists.push(all) }
+    Place { root, lists }
 }
 
-/// The files that `git var` and `git config` named, and the list that Git reads beside the first when no other is named. Empty when an older Git
-/// does not know them. An entry of `git config` is the file it stands in, a zero byte, its name, a line break, a path and a zero byte.
+/// The files that `git var` and `git config` named, and the list that Git reads beside the first when no other is named. Empty when that is not
+/// sure: an older Git does not know them, and with `GIT_CONFIG_GLOBAL` it names only that file and still reads the list in its usual place.
+/// An entry of `git config` is the file it stands in, a zero byte, its name, a line break, a path and a zero byte.
 fn lists_by(root: str, settings: str, entries: str) -> Vec<str> {
     let out = [f.clone() for f in settings.lines() if !f.is_empty()]
+    if out.len() < 2 { return [] }
     for f in out.clone() { if f.ends_with("/git/config") { out.push("${f[0..f.len() - "config".len()]}ignore") } }
-    if out.is_empty() { return out }
     let parts = entries.split("\0")
     for i in 0..parts.len() / 2 {
         let file = std.path.join(root, std.text.strip_prefix(parts[i * 2], "file:") ?? "")
