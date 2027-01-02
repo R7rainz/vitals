@@ -22,25 +22,31 @@ works, who is done and who needs you.
 
 ## Check the vitals
 
-At rest, on the same Mac, on the same afternoon. The lowest number wins.
+The same Mac, the same morning, little else running. The lowest number wins.
 
-| | First text on the screen | One window | Five windows |
+| At rest | First text on the screen | One window | Five windows |
 |---|---:|---:|---:|
-| **Vitals** | **18 ms** | **7 MB** | **17 MB** |
-| jcode 1.12.0 | 92 ms | 37 MB | 82 MB |
-| Claude Code 2.1.358 | 440 ms | 50 MB | 249 MB |
+| **Vitals** | **18 ms** | **7 MB** | **19 MB** |
+| jcode 1.12.2 | 31 ms | 41 MB | 75 MB |
+| Claude Code 2.1.358, no add-ons | 103 ms | 55 MB | 279 MB |
 
-<sub>Middle of three runs on a busy computer, 2026-12-30, with nothing asked of a model. Vitals and jcode with empty profiles, their
-background part already running. With a Claude login, Vitals runs Claude Code underneath while an agent answers or waits for your
-yes, and that memory comes on top. <a href="docs/STATUS.md">What else was measured, and what was not</a>.</sub>
+| 50 agents at work, 20 commands each | Time | Most memory | Processor time | First word in an open chat, one agent |
+|---|---:|---:|---:|---:|
+| **Vitals** | 13.7 s | **432 MB** | **30 s** | 140 ms |
+| jcode 1.12.2 | **13.0 s** | 533 MB | 77 s | **24 ms** |
+
+<sub>An M5 with 16 GB, 2027-01-02. Middle of ten runs at rest and three at work, with a made-up model that answers at once. The
+background part of Vitals and jcode runs already, the first start takes 33 and 988 ms. With a Claude login, Vitals runs Claude Code
+underneath while an agent answers or waits for your yes, and that memory comes on top.
+<a href="docs/PROOF.md#what-came-out">All numbers, also where Vitals is slower, and how to measure it yourself</a>.</sub>
 
 ## What it does about the usual trouble
 
 | | |
 |---|---|
 | **"What is it doing in there?"** | Every helper is a chat of its own. Open it, read its real commands and diffs, and talk to it |
-| **"It says it is done."** | Vitals runs your project's own check and sends failed work back, up to 3 times |
-| **"Oh no. Not that file."** | `/undo` takes back any turn in a Git project, and leaves your branch and staged files alone |
+| **"It says it is done."** | Give Vitals your project's check once. It runs after every change, and failed work goes back, up to 3 times |
+| **"Oh no. Not that file."** | `/undo` takes back a turn in a Git project. Your branch and staged files stay as they are, and so does a file that changed since |
 | **"Limit reached."** | Put your accounts in an order, and the work moves on to the next one |
 | **"My laptop died."** | Every step is on the disk when it happens. One key lets a cut-off agent go on from where it was |
 | **"It fell asleep at 90%."** | A Mac with its lid open stays awake while an agent works |

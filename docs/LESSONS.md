@@ -264,6 +264,15 @@ Mistakes and surprises met while building Vitals. Newest at the bottom of each s
 - **A log of messages is not one line of events.** In Claude Code going back starts a second way from the same line, and both stay in the file. Follow
   what each line names as the one before it.
 
+## Measuring
+
+- **Times from `blood test` are not times of the app.** A key under a 1 MB table took 303 ms in a test and 67 in the real program, and the
+  wrong one stood in a pull request. Tests compare before and after. Numbers for people come from `tests/compare.py`.
+- **A program may still be settling when you look.** jcode halves its memory after 30 seconds, a terminal echoes a letter before the
+  program has started, and `ps` leaves out what a busy Mac squeezed. Rest a minute, switch the echo off, read the footprint.
+- **Many small programs are not free.** Each window asked for the computer's numbers at its own moment, so five of them used more processor
+  time at rest than jcode. The time was in what Vitals started, not in Vitals: count the children too.
+
 ## A new computer does not have `~/.local/bin` in its PATH
 
 Claude Code's installer puts it there, and a running Vitals keeps the PATH of its first start. So both the app and the daemon look
@@ -311,3 +320,12 @@ start one.
   wrote in a real run, also those that seem to say nothing.
 - **A message went out before the limit was over, once on GitHub, and the program was right.** The test wrote `health.json` in two steps, Vitals looked between
   them, and an empty file says that nobody has a limit. What a test writes for a running Vitals goes into a file beside it and is renamed, as Vitals does it.
+- **The benchmark would have slowed down what it measured.** It searched everything a window had drawn after each read, in the same process as the made-up model, so who
+  draws most would have paid most at 50 windows, and that was not Vitals. Look only at what is new, and ask of every measuring loop whom its own cost hits.
+- **The same benchmark gave Vitals the person's real chats.** `VITALS_HOME` was empty, but its first page also looks in `~/.jcode` and `~/.claude`, and that took
+  up to 90 MB for a minute. An empty profile means every folder the program reads. Look with `lsof` or a second home whether something real is in reach.
+- **A window of jcode stayed blank in 9 of 10 runs, and our first answers were wrong.** In an empty home its background part starts itself anew when a
+  window opens after more than a minute, and its own log ends there, with the socket gone. Why it hangs we do not know, so we do not say it. Run a repair
+  before you write down the cause, and when it is not your program, measure around it, the same way for all, and say so.
+- **Two measurements ran at the same time, and nobody noticed.** `kill` on a shell script does not end the program it waits for. Look at the list of processes
+  before each new run, not at the command that should have ended the last one.
