@@ -282,7 +282,7 @@ The question shows the command, or the file and the text that changes. After a y
 
 It holds in this chat only, also after a restart, until you take it back, change the mode, or close or delete the chat. Helpers do not get it, and it does not count while the agent works on what another agent or an automation wrote. For files it also ends when your trust in the project changes, for a tool when its server describes it in another way. The last row says how many you gave, and `/yes` shows them: Enter takes one back. A step that went on this way says `by your yes`.
 
-**Take care with a command and files together.** After both, the agent can change what `npm test` does and then run it, and you see that only afterwards. The same goes for the check of your project, which runs by itself. The question warns you.
+**Take care with a command and files together.** After both, the agent can change what `npm test` does and then run it. So it can run anything on your computer without asking you. The same goes for the check of your project and for a command in the background, such as `npm run dev`, which both run without a question, and perhaps for a tool of an MCP server, which may write files. The question warns you, in yellow.
 
 A long text is cut in the question, and it says so. Ctrl+O shows the step above with more of it, up to about 32,000 characters. Of a change that is longer it shows nothing. Say no to that one and ask for smaller steps.
 

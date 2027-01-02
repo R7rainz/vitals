@@ -101,18 +101,35 @@ priv fn holds(root: str, own: str) -> bool needs { std.sys.Fs } {
     }
 }
 
-/// What the question of `chat` says about its kind. `check` is the command that proves the work there, empty for none.
-fn kind_words(kind: vitals.core.Given, chat: vitals.core.Agent, check: str) -> str {
+/// What the question says about the kind of its step.
+fn kind_words(kind: vitals.core.Given) -> str {
     let lets = match kind.kind {
-        "command" => "run this very command again"
-        "files" => "change every file of this project"
-        _ => "use this tool of this server again, whatever it gives it"
+        "command" => "run this very command again without a question"
+        "files" => "change every file of this project without a question"
+        _ => "use this tool of this server again without a question, whatever it gives it"
     }
-    // With files it can also change what runs without a question.
-    let runs = if kind.kind != "files" { "" } else if chat.given.any({ g => g.kind == "command" }) { "a command does that you said so about already" } else if !check.is_empty() { "the check of this project does" } else if chat.behind > 0 { "the command in the background does" } else { "" }
-    let warns = if !runs.is_empty() { " Careful: it can then change what $runs. That runs without a question, and you see it only afterwards." } else if kind.kind == "command" && chat.given.any({ g => g.kind == "files" }) { " Careful: you said so about the files already. So it can change what this command does, and run it, and you see it only afterwards." } else { "" }
-    "Answer all to let it $lets without a question. That holds in this chat until you take it back with /yes, change the mode or close the chat.$warns"
+    "Answer all to let it $lets. That holds in this chat until you take it back with /yes, change the mode or close the chat."
 }
+
+/// What a yes to a step of `kind` lets happen together with what `chat` may do already. Empty for nothing. Whoever can change files decides what
+/// a command does that reads them, and a command can do anything. `check` is the one that proves the work there, empty for none.
+fn warning(kind: str, chat: vitals.core.Agent, check: str) -> str {
+    let (files, command, tool) = (given_of(chat, "files"), given_of(chat, "command"), given_of(chat, "tool"))
+    let (already, does) = if kind == "command" {
+        if files is .Some(_) { ("you already let it change files without a question.", "can change what this command does") }
+        else if tool is .Some(t) { ("you already let it use the tool ${vitals.core.command_in_sight(t.what)} without a question, which may write files.", "might change what this command does") }
+        else { return "" }
+    } else {
+        let runs = if command is .Some(c) { "you already let it run ${vitals.core.command_in_sight(c.what)} without a question." }
+            else if !check.is_empty() { "the check of this project, ${vitals.core.command_in_sight(check)}, runs without a question." }
+            else if chat.behind > 0 { "${vitals.core.command_in_sight(chat.behind_what)} already runs in the background." }
+            else { return "" }
+        if kind == "files" { (runs, "can change what that command does") } else { ("$runs This tool may write files.", "might change what that command does") }
+    }
+    "Careful: $already With both, it $does, and so run anything on your computer without asking you."
+}
+
+priv fn given_of(chat: vitals.core.Agent, kind: str) -> Option<vitals.core.Given> { chat.given.find({ g => g.kind == kind }) }
 
 /// Lets the step go when the person said yes to its kind. `false` when they have to be asked.
 fn goes_by_yes(chat: vitals.core.Agent, step: NextStep, kind: vitals.core.Given) -> bool needs { vitals.core.Hub, Notices, http.SseHub, std.sys.Fs, std.sys.Stdio } fails { No } {

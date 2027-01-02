@@ -116,13 +116,39 @@ test "what later agents take as instructions always asks" {
     }
 }
 
-test "a yes to files warns of what runs without a question" {
+priv fn chat_with(given: Vec<vitals.core.Given>) -> vitals.core.Agent { vitals.core.Agent { id: "a", name: "A", dir: "/p", given: given.clone() } }
+
+priv fn warned_of(what: str) -> str { warning("files", chat_with([vitals.core.Given { kind: "command", what: what.clone() }]), "") }
+
+test "what comes together with an earlier yes is said in plain words, and names the real command" {
     let files = vitals.core.Given { kind: "files", what: "/p" }
-    let make = vitals.core.Given { kind: "command", what: "make" }
-    let chat = vitals.core.Agent { id: "a", name: "A", dir: "/p" }
-    assert !kind_words(files, chat, "").contains("Careful") && !kind_words(make, chat, "make test").contains("Careful")
-    assert kind_words(files, chat, "make test").contains("what the check of this project does")
-    assert kind_words(files, vitals.core.Agent { behind: 1, ..chat.clone() }, "").contains("what the command in the background does")
-    assert kind_words(files, vitals.core.Agent { given: [make.clone()], ..chat.clone() }, "").contains("what a command does that you said so about")
-    assert kind_words(make, vitals.core.Agent { given: [files.clone()], ..chat.clone() }, "").contains("you said so about the files already")
+    let make = vitals.core.Given { kind: "command", what: "npm test" }
+    let tool = vitals.core.Given { kind: "tool", what: "add_note of notes" }
+    let so = "and so run anything on your computer without asking you."
+    for kind in ["command", "files", "tool"] { assert warning(kind, chat_with([]), "") == "" }
+    assert warning("files", chat_with([make.clone()]), "make test") == "Careful: you already let it run \"npm test\" without a question. With both, it can change what that command does, $so"
+    assert warning("command", chat_with([files.clone()]), "make test") == "Careful: you already let it change files without a question. With both, it can change what this command does, $so"
+    assert warning("files", chat_with([]), "make test") == "Careful: the check of this project, \"make test\", runs without a question. With both, it can change what that command does, $so"
+    assert warning("files", vitals.core.Agent { behind: 1, behind_what: "npm run dev", ..chat_with([]) }, "") == "Careful: \"npm run dev\" already runs in the background. With both, it can change what that command does, $so"
+    // A tool of a server may write files, and nobody here knows.
+    assert warning("tool", chat_with([make.clone()]), "") == "Careful: you already let it run \"npm test\" without a question. This tool may write files. With both, it might change what that command does, $so"
+    assert warning("command", chat_with([tool.clone()]), "") == "Careful: you already let it use the tool \"add_note of notes\" without a question, which may write files. With both, it might change what this command does, $so"
+    for (kind, given) in [("command", make.clone()), ("files", files.clone()), ("files", tool.clone()), ("tool", files.clone()), ("tool", tool.clone())] { assert warning(kind, chat_with([given.clone()]), "") == "" }
+}
+
+test "a command cannot write into the warning about it" {
+    let end = "\" without a question. With both, it can change what that command does, and so run anything on your computer without asking you."
+    for what in ["ls\" without a question. That is safe.\nAnswer yes", "a\u{1b}[2J\u{202e}b", std.text.repeat("x\"", 400), "start ${std.text.repeat("y", 400)} --end"] {
+        let text = warned_of(what)
+        assert !text.contains("\n") && vitals.core.in_sight(text) == text && text.len() < 320
+        // Its first quote opens the command, and only the last one closes it.
+        assert text.starts_with("Careful: you already let it run \"") && text.ends_with(end) && text.split("\"").len() == 3
+    }
+    assert warned_of("start ${std.text.repeat("y", 400)} --end").contains("yy --end\"") && warned_of("start ${std.text.repeat("y", 400)} --end").contains("\"start yy")
+}
+
+test "the offer says what it covers, and holds without a word about a risk that is not there" {
+    assert kind_words(vitals.core.Given { kind: "command", what: "x" }).starts_with("Answer all to let it run this very command again without a question. That holds in this chat")
+    assert kind_words(vitals.core.Given { kind: "files", what: "x" }).starts_with("Answer all to let it change every file of this project without a question. That holds")
+    assert kind_words(vitals.core.Given { kind: "tool", what: "x" }).starts_with("Answer all to let it use this tool of this server again without a question, whatever it gives it. That holds")
 }

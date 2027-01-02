@@ -30,8 +30,14 @@ priv fn is_unseen(c: u32) -> bool { !(c >= 0x20 && c < 0x7f) && UNSEEN.any({ r =
 const NAME: u64 = 80
 
 /// The name of a file or a setting that a stranger may have chosen, as one short word in a sentence.
-pub fn name_in_sight(name: str) -> str {
-    let all = in_sight(name).replace("\n", "\\n").replace("\t", "\\t").replace("`", "'")
-    if all.len() <= NAME { return "`$all`" }
-    "`${all[..all.floor_char_boundary(NAME / 2)]}…${all[all.floor_char_boundary(all.len() - NAME / 2)..]}`"
+pub fn name_in_sight(name: str) -> str { between(name, "`") }
+
+/// The same for a command, which can end in something else than it begins with.
+pub fn command_in_sight(command: str) -> str { between(command, "\"") }
+
+/// No `mark` stays inside, so nothing in `text` can pass for the sentence around it.
+priv fn between(text: str, mark: str) -> str {
+    let all = in_sight(text).replace("\n", "\\n").replace("\t", "\\t").replace(mark, "'")
+    if all.len() <= NAME { return "$mark$all$mark" }
+    "$mark${all[..all.floor_char_boundary(NAME / 2)]}…${all[all.floor_char_boundary(all.len() - NAME / 2)..]}$mark"
 }

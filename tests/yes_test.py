@@ -103,7 +103,11 @@ class Asks(unittest.TestCase):
             self.assertFalse(self.step("Write", file_path=file, content="x"), file)
             self.assertNotIn("Answer all", self.asked["doing"], file)
         self.assertFalse(self.step("Bash", command="npm test"))
-        self.assertIn("Careful: you said so about the files already", self.asked["doing"])
+        careful = "Careful: you already let it change files without a question. With both, it can change what this command does, and so run anything on your computer without asking you."
+        self.assertIn("\n" + careful, self.asked["doing"])
+        # A plain yes to one in the background is enough, because it picks up every change.
+        self.assertFalse(self.step("Bash", command="npm run dev", run_in_background=True))
+        self.assertTrue(self.asked["doing"].endswith("\n" + careful) and "Answer all" not in self.asked["doing"], self.asked["doing"])
         # A link that is put there later leads out as well.
         os.rename(f"{self.dir}/src", f"{self.dir}/old"), os.symlink(out, f"{self.dir}/src")
         self.assertFalse(self.step("Write", file_path=f"{self.dir}/src/a.txt", content="x"))
@@ -114,7 +118,7 @@ class Asks(unittest.TestCase):
         self.engine.use("find_tool", words="note")
         use = lambda tool, says="no", **more: self.waits_for(says, "use_tool", server="notes", tool=tool, input={"id": "7"}, **more)
         self.assertFalse(use("add_note", "all"))
-        self.assertIn("Answer all to let it use this tool of this server again", self.asked["doing"])
+        self.assertIn("Answer all to let it use this tool of this server again without a question, whatever it gives it.", self.asked["doing"])
         self.assertTrue(use("add_note") and use("add_note"))
         self.assertIn("add_note did", self.reply)
         self.assertFalse(use("die"))
