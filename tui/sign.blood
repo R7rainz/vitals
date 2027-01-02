@@ -6,6 +6,8 @@ namespace vitals.tui
 /// The time in which the point goes once from the left end to the right one. It moves on by one dot 14 times a second in a wide one and 7 times
 /// in a small one, and a picture comes only then: everything else on the screen stays as it is.
 const ROLL_MS: u64 = 1150
+/// A picture that is not older than this shows the heart as it is now.
+const JUST_MS: u64 = 36
 /// A whole beat: the small hill before it, down, the spike, down, and the hill after it. Rows from the top, 0 to 3, and the flat line is row 2.
 const BEAT: [Vec<u64>; 16] = [[2], [2], [1], [1], [2], [2], [3], [0, 1, 2], [1, 2, 3], [2, 3], [2], [2], [1], [1], [2], [2]]
 /// Cells it takes beside the words of a turn, and wherever there is little room: in a list, at the top, in a narrow window.
@@ -58,15 +60,16 @@ fn dots_gone(ms: u64, wide: u64) -> u64 { ms / ROLL_MS * 2 * wide + ms % ROLL_MS
 /// The time to the next picture while a heart beats: until its point moves on. A window without the keys is often still in sight, beside others, so
 /// there it beats too, with half the pictures of a wide one.
 fn App.frame_ms(a: App) -> u64 {
-    let wide = std.num.max<u64>(a.heart(), SIGN)
+    let wide = std.num.max<u64>(a.beats_wide(), SIGN)
     let next = dots_gone(a.now, wide) + if a.away && wide == WAVE { 2 } else { 1 }
     next / (2 * wide) * ROLL_MS + (next % (2 * wide) * ROLL_MS + 2 * wide - 1) / (2 * wide) - a.now
 }
 
-/// Whether the last picture already shows the heart as it is now, because something else came meanwhile.
+/// Whether the last picture still shows the heart well enough. An answer that comes in draws one more often than the point moves on, and takes the
+/// heart along.
 fn App.is_drawn(a: App) -> bool {
-    let wide = a.heart()
-    wide > 0 && dots_gone(a.now, wide) == dots_gone(a.drawn_at, wide)
+    let wide = a.beats_wide()
+    wide > 0 && (dots_gone(a.now, wide) == dots_gone(a.drawn_at, wide) || since(a.drawn_at, a.now) < JUST_MS)
 }
 
 /// Cells of the heartbeat beside words that have `width`.
@@ -99,10 +102,10 @@ fn App.is_starting(a: App) -> bool { a.link is .Connecting | .Starting && since(
 fn App.is_installing(a: App) -> bool { a.page is .Some(_) && a.sheet is .Update && !a.updating.installs.is_empty() }
 
 /// Whether a heart beats on the screen, so another picture is wanted soon.
-fn App.is_moving(a: App) -> bool { a.heart() > 0 }
+fn App.is_moving(a: App) -> bool { a.beats_wide() > 0 }
 
 /// Cells of the widest heart that beats on the screen, 0 for none.
-fn App.heart(a: App) -> u64 {
+fn App.beats_wide(a: App) -> u64 {
     if !a.settings.motion { return 0 }
     if a.is_starting() || a.is_installing() { return WAVE }
     if a.lost_at > 0 { return 0 }
@@ -117,7 +120,7 @@ fn App.heart(a: App) -> u64 {
 /// Whether its heart beats in a list.
 priv fn App.pulses(a: App, x: vitals.core.Agent) -> bool { works(x) && rolls(phase_shown(x, a.now)) }
 
-priv fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
+fn App.moves_in(a: App, r: Reader, column: u64) -> bool {
     if !r.is_open() || r.story.is_past || a.page_in(column) == 0 { return false }
     let p = r.story.pulse ?? return false
     let range = r.heights.visible_range(r.page, 0)

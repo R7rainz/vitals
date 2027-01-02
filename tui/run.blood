@@ -111,8 +111,10 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                     learn_zone(mut a)
                     // Before the frame, so a picture is there when its cells are.
                     tell_terminal(a.picture_codes())
+                    tell_terminal(a.put_back())
                     a.colour_caret(v.color_depth())
                     if a.answers >= ANSWERS { a.draw(mut v) }
+                    a.note_heart()
                     a.drawn_at = a.now
                     if !a.beating && a.is_moving() { a.beating = beats.try_send(a.frame_ms().to_i64()) is .Ok(_) }
                     a.tell_where()
@@ -137,6 +139,8 @@ priv fn run_app(port: u16, move start: Start, move beside: Beside, version: str)
                         let _ = try std.sys.Stdio.write_out(std.bytes.of_str(terminal.clip_seq_for(text, mux)).view_of())
                         a.to_terminal = .None
                     }
+                    tell_terminal(a.codes)
+                    a.codes = ""
                     ask_beat(mut a, beats)
                     act
                 },

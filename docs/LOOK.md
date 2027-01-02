@@ -147,8 +147,8 @@ proved. `core/phase.blood` works it out, `tui/doing.blood` has the words, `tui/s
   accent behind it, and right before it a gap is empty (`tui/sign.blood`). Without true colour all of it has the accent, and the gap shows that it moves. Without
   dots it is made of `:` and `.`.
 - **8 cells beside the words, 4 in lists, at the top and where text has under 50 cells.** The 4 have only the spike. Where the words would have no room it goes first.
-- **A picture comes every 70 ms** (`FRAME_MS`), and only while a heart beats in sight (`App.is_moving`). When another window or pane has the keys, which many
-  terminals tell, one comes every 140 ms: it is often still in sight there, and a sign that stands still looks as if the agent hangs. At rest nothing is drawn, but for one blank a second in Rex (`App.sign_of_life`), which can miss to show a pane where nothing changes. `vitals.motion = false` keeps it still.
+- **A picture comes when the point moves on by one dot** (`App.frame_ms`), and only while a heart beats in sight (`App.is_moving`): every 72 ms for a wide one, every
+  144 ms where only small ones are. When another window or pane has the keys, which many terminals tell, a wide one has half of them too: it is often still in sight there, and a sign that stands still looks as if the agent hangs. At rest nothing is drawn, but for one blank a second in Rex (`App.sign_of_life`), which can miss to show a pane where nothing changes. `vitals.motion = false` keeps it still.
 - **The same sign stands in every list** for each agent at work, and in the top row, with the words, while the last row is out of sight.
 - Who waits for nothing hears how to end it: while it is quiet or gives no sign of life, and while the engine tries again, `Ctrl+C stops it` stands behind the words, where all
   of it fits. The hint goes first, then the reason is cut, and when the next try comes always stays.
