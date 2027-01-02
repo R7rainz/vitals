@@ -44,8 +44,8 @@ computer of GitHub, in your own fork too.
   and jcode is running. Claude Code has none.
 - **A typed letter** is timed from the key to its picture in the terminal's stream, 100 letters a run, each a different one.
 - **At work** (`turns`) Vitals and jcode talk to the same made-up model with an API key each. It answers at once and in the same words. The last answer comes one
-  word every 20 ms, which is about 1.2 s of each time with 5, 12 and 50 windows. What is left is the program's own time: from Enter to the first word, ten commands in a row, and 5, 12 and 50 windows with 20 commands each. With a
-  Claude login Vitals runs Claude Code instead, which this does not show. Vitals saves the project before a turn, so that `/undo` works.
+  word every 20 ms, which is about 1.2 s of each time with 5, 12 and 50 windows. What is left is the program's own time: from Enter to
+  the first word, ten commands in a row, and 5, 12 and 50 windows with 20 commands each. With a Claude login Vitals runs Claude Code instead, which this does not show. Vitals saves the project before a turn, so that `/undo` works.
 - **Processor time** is what all processes use in one minute with five windows open and nobody typing.
 
 ### Is it fair?
